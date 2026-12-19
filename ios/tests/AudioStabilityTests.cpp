@@ -1,7 +1,10 @@
 #include "../PlaybackRecovery.h"
 #include "../FixedBlockRenderer.h"
 #include "../QueuedEventPoller.h"
+#include "../RealtimeSlot.h"
 
+#include <atomic>
+#include <chrono>
 #include <cassert>
 #include <memory>
 #include <thread>
@@ -105,8 +108,80 @@ static void testPlaybackRecovery() {
     assert(!recovery.settle(pending));
 }
 
+struct SlotRuntime {
+    std::atomic<bool> alive{true};
+    long renders = 0;
+};
+
+static void testRealtimeSlot() {
+    RealtimeSlot<SlotRuntime> slot;
+    // Nothing published: the render callback does nothing and never blocks.
+    assert(!slot.withCurrent([](SlotRuntime&) { assert(false); }));
+
+    auto current = std::make_unique<SlotRuntime>();
+    slot.publish(current.get());
+    std::atomic<bool> stop{false};
+    std::atomic<long> renders{0};
+    std::thread audio([&] {
+        while (!stop.load()) {
+            slot.withCurrent([&](SlotRuntime& runtime) {
+                // A retired runtime is never rendered, even mid-replacement.
+                assert(runtime.alive.load());
+                ++runtime.renders;
+                renders.fetch_add(1);
+                assert(runtime.alive.load());
+            });
+        }
+    });
+    // Control thread: route changes replace the runtime while audio runs.
+    for (int i = 0; i < 2000 || renders.load() < 1000; ++i) {
+        slot.retire();
+        current->alive.store(false);
+        current = std::make_unique<SlotRuntime>();
+        slot.publish(current.get());
+    }
+    stop.store(true);
+    audio.join();
+    assert(renders.load() >= 1000);
+}
+
+// Deterministic: a render is held inside withCurrent while retire runs.
+static void testRetireWaitsForInFlightRender() {
+    RealtimeSlot<SlotRuntime> slot;
+    SlotRuntime runtime;
+    slot.publish(&runtime);
+    std::atomic<bool> inside{false}, release{false}, retired{false};
+    std::thread audio([&] {
+        slot.withCurrent([&](SlotRuntime&) {
+            inside.store(true);
+            while (!release.load()) std::this_thread::yield();
+        });
+    });
+    while (!inside.load()) std::this_thread::yield();
+    std::thread control([&] {
+        slot.retire();
+        retired.store(true);
+    });
+    // Retirement unpublishes at once: a new render sees nothing...
+    bool sawRuntime = true;
+    for (int i = 0; i < 1000 && sawRuntime; ++i) {
+        sawRuntime = slot.withCurrent([](SlotRuntime&) {});
+        std::this_thread::yield();
+    }
+    assert(!sawRuntime);
+    // ...but retire does not return while the held render is still running.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    assert(!retired.load());
+    release.store(true);
+    audio.join();
+    control.join();
+    assert(retired.load());
+}
+
 int main() {
     testPlaybackRecovery();
     testFixedBlocks();
     testQueuedEvents();
+    testRealtimeSlot();
+    testRetireWaitsForInFlightRender();
 }

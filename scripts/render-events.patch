@@ -1,0 +1,49 @@
+--- a/runtime/elem/Runtime.h
++++ b/runtime/elem/Runtime.h
+@@ -1,5 +1,6 @@
+ #pragma once
+
++#include <atomic>
+ #include <memory>
+ #include <set>
+ #include <unordered_map>
+@@ -140,6 +141,15 @@
+
+         BufferAllocator<FloatType> bufferAllocator;
+         std::shared_ptr<GraphRenderSequence<FloatType>> rtRenderSeq;
++
++        // One render producer and one serialized event consumer. Each owns a
++        // slot; only the spare changes hands. Retaining the sequence prevents
++        // the pool from recycling it while events are being drained.
++        static constexpr unsigned pending = 4;
++        static_assert(std::atomic<unsigned>::is_always_lock_free);
++        std::shared_ptr<GraphRenderSequence<FloatType>> eventSlots[3];
++        unsigned writeSlot = 0, readSlot = 1;
++        std::atomic<unsigned> spare{2};
+         std::shared_ptr<GraphRenderSequence<FloatType>> buildRenderSequence();
+         void traverse(std::set<NodeId>& visited, std::vector<NodeId>& visitOrder, NodeId const& n);
+
+@@ -316,6 +326,8 @@
+             }
+
+             rtRenderSeq = rseq;
++            eventSlots[writeSlot] = std::move(rseq);
++            writeSlot = spare.exchange(writeSlot | pending, std::memory_order_acq_rel) & ~pending;
+         }
+
+         if (rtRenderSeq) {
+@@ -472,9 +484,11 @@
+     template <typename FloatType>
+     void Runtime<FloatType>::processQueuedEvents(std::function<void(std::string const&, js::Value)>&& evtCallback)
+     {
+-        // This looks a little shady, but because of the atomic ref count in std::shared_ptr this assignment
+-        // is indeed thread-safe
+-        if (auto ptr = rtRenderSeq)
++        // Only the consumer clears pending. An intervening publication
++        // simply gives us a newer sequence in the exchange.
++        if (spare.load(std::memory_order_acquire) & pending)
++            readSlot = spare.exchange(readSlot, std::memory_order_acq_rel) & ~pending;
++        if (auto ptr = eventSlots[readSlot])
+         {
+             ptr->processQueuedEvents(std::move(evtCallback));
+         }

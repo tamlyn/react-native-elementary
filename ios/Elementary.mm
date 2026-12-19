@@ -178,14 +178,7 @@ RCT_EXPORT_MODULE();
           }
       }
 
-      // Try to acquire the lock without blocking. If applyInstructions
-      // is in progress on the JS thread, output silence for this block
-      // rather than risking heap corruption from concurrent access.
-      std::unique_lock<std::mutex> lock(self->_runtimeMutex, std::try_to_lock);
-      if (!lock.owns_lock() || self.runtime == nullptr || actualChannels == 0) {
-          return noErr;
-      }
-
+      if (actualChannels == 0) return noErr;
       for (UInt32 channel = 0; channel < actualChannels; channel++) {
           const AudioBuffer& buffer = audioBufferList->mBuffers[channel];
           if (buffer.mData == nullptr || buffer.mNumberChannels != 1 ||
@@ -195,14 +188,20 @@ RCT_EXPORT_MODULE();
           (*outputBuffer)[channel] = (float*)buffer.mData;
       }
 
-      // Preserve feedback history: every DSP call must use the same block size,
-      // even when the host asks for a short remainder or an oversized callback.
-      self->_fixedBlockRenderer.render(
-          outputBuffer->data(), actualChannels, frameCount,
-          [&](float **blockOutput, std::size_t blockChannels, std::size_t blockSize) {
-              self.runtime->process(inputBuffer->data(), numOutputChannels,
-                                    blockOutput, blockChannels, blockSize, nullptr);
-          });
+      // Never wait on, or skip a block because of, the control mutex: Elementary
+      // runs control calls alongside process() by design, and a skipped block is
+      // an audible pop. Only runtime replacement must exclude this callback, and
+      // RealtimeSlot handles that without a lock.
+      self->_renderRuntime.withCurrent([&](elem::Runtime<float>& runtime) {
+          // Preserve feedback history: every DSP call must use the same block size,
+          // even when the host asks for a short remainder or an oversized callback.
+          self->_fixedBlockRenderer.render(
+              outputBuffer->data(), actualChannels, frameCount,
+              [&](float **blockOutput, std::size_t blockChannels, std::size_t blockSize) {
+                  runtime.process(inputBuffer->data(), numOutputChannels,
+                                  blockOutput, blockChannels, blockSize, nullptr);
+              });
+      });
 
       return noErr;
   }];
@@ -214,9 +213,9 @@ RCT_EXPORT_MODULE();
   NSLog(@"[Elementary] Runtime fixed block size: %d frames", bufferSize);
   {
     std::lock_guard<std::mutex> lock(_runtimeMutex);
-    _fixedBlockRenderer.configure(numOutputChannels, bufferSize);
-    self.runtime = std::make_shared<elem::Runtime<float>>(engineFormat.sampleRate, bufferSize);
-    elementary::registerSineBank(*self.runtime);
+    auto runtime = std::make_shared<elem::Runtime<float>>(engineFormat.sampleRate, bufferSize);
+    elementary::registerSineBank(*runtime);
+    [self replaceRuntimeLocked:runtime channels:numOutputChannels blockSize:bufferSize];
   }
 
   NSError *error = nil;
@@ -306,6 +305,17 @@ RCT_EXPORT_MODULE();
     dispatch_source_cancel(self.eventPollTimer);
     self.eventPollTimer = nil;
   }
+}
+
+/// Swap the runtime with _runtimeMutex held. The audio callback stops seeing
+/// the old runtime before it (and the fixed-block carry) is replaced.
+- (void)replaceRuntimeLocked:(std::shared_ptr<elem::Runtime<float>>)runtime
+                    channels:(NSUInteger)channels
+                   blockSize:(int)blockSize {
+  _renderRuntime.retire();
+  _fixedBlockRenderer.configure(channels, blockSize);
+  self.runtime = runtime;
+  _renderRuntime.publish(runtime.get());
 }
 
 - (void)handleAudioInterruption:(NSNotification *)notification {

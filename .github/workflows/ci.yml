@@ -146,6 +146,11 @@ jobs:
       - name: Prepare native runtime
         run: yarn prepare:runtime
 
+      - name: Check render and event publication under ThreadSanitizer
+        run: |
+          clang++ -std=c++17 -g -pthread -fsanitize=thread -Icpp/vendor/elementary/runtime cpp/tests/RenderPublicationTests.cpp -o /tmp/render-publication
+          TSAN_OPTIONS=halt_on_error=1 /tmp/render-publication
+
       - name: Cache turborepo for iOS
         uses: actions/cache@v3
         with:

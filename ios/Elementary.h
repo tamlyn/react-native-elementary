@@ -4,20 +4,24 @@
 #include <mutex>
 #include "../cpp/PCMReadbackStore.h"
 #include "FixedBlockRenderer.h"
+#include "RealtimeSlot.h"
 
 #ifdef RCT_NEW_ARCH_ENABLED
 #import <RNElementarySpec/RNElementarySpec.h>
 #import <React/RCTEventEmitter.h>
 
 @interface Elementary : RCTEventEmitter <NativeElementarySpec> {
-    /// Guards concurrent access to runtime between the audio render callback
-    /// and the JS thread (applyInstructions / setProperty). The audio callback
-    /// uses try_lock — outputs silence on contention rather than blocking.
+    /// Serialises control-thread access to runtime (applyInstructions,
+    /// setProperty, event polling, shared resources, replacement). The audio
+    /// callback never takes it; it reads _renderRuntime instead.
     std::mutex _runtimeMutex;
     elementary::PCMReadbackStore _pcmReadback;
+    /// The runtime as seen by the audio callback (see RealtimeSlot.h).
+    /// Retired and republished under _runtimeMutex when the runtime changes.
+    RealtimeSlot<elem::Runtime<float>> _renderRuntime;
     /// Serves the host's variable-size callbacks from fixed, runtime-sized
-    /// blocks (see FixedBlockRenderer.h). Configured together with runtime
-    /// under _runtimeMutex.
+    /// blocks (see FixedBlockRenderer.h). Used only by the audio callback;
+    /// reconfigured while _renderRuntime is retired.
     FixedBlockRenderer _fixedBlockRenderer;
     int _listenerCount;
     BOOL _hasEventListeners;
@@ -29,11 +33,17 @@
 #import <React/RCTEventEmitter.h>
 
 @interface Elementary : RCTEventEmitter <RCTBridgeModule> {
+    /// Serialises control-thread access to runtime (applyInstructions,
+    /// setProperty, event polling, shared resources, replacement). The audio
+    /// callback never takes it; it reads _renderRuntime instead.
     std::mutex _runtimeMutex;
     elementary::PCMReadbackStore _pcmReadback;
+    /// The runtime as seen by the audio callback (see RealtimeSlot.h).
+    /// Retired and republished under _runtimeMutex when the runtime changes.
+    RealtimeSlot<elem::Runtime<float>> _renderRuntime;
     /// Serves the host's variable-size callbacks from fixed, runtime-sized
-    /// blocks (see FixedBlockRenderer.h). Configured together with runtime
-    /// under _runtimeMutex.
+    /// blocks (see FixedBlockRenderer.h). Used only by the audio callback;
+    /// reconfigured while _renderRuntime is retired.
     FixedBlockRenderer _fixedBlockRenderer;
     int _listenerCount;
     BOOL _hasEventListeners;
