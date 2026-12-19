@@ -34,8 +34,8 @@ public class ElementaryTurboModule extends NativeElementarySpec {
     }
 
     @Override
-    public void configureAudioSession(String category, String mode, com.facebook.react.bridge.ReadableArray options) {
-        module.configureAudioSession(category, mode, options);
+    public void configureAudioSession(String category, String mode, com.facebook.react.bridge.ReadableArray options, Promise promise) {
+        module.configureAudioSession(category, mode, options, promise);
     }
 
     @Override

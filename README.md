@@ -70,18 +70,25 @@ For simple playback apps, no setup is required. `react-native-elementary` lazily
 configures and activates an iOS `AVAudioSession` with playback-oriented defaults
 before the native audio engine starts.
 
-If your app needs different iOS audio behavior, configure the session before the
-first render or resource load:
+To pause other apps’ audio instead of mixing with it, pass an empty options list.
+Await the result before the first render or resource load:
 
 ```tsx
 import { configureAudioSession } from 'react-native-elementary';
 
-configureAudioSession({
-  iosCategory: 'playback',
-  iosMode: 'default',
-  iosOptions: ['mixWithOthers'],
-});
+await configureAudioSession({ iosCategory: 'playback', iosOptions: [] });
 ```
+
+This applies the category, mode and options immediately without activating the
+session. If iOS refuses the settings, the promise rejects with `E_AUDIO_SESSION`
+and Elementary keeps the last accepted configuration. Handle the error before
+starting playback. Only apps that skip configuration get automatic fallback to
+the current session. `activateAudioSession()` also rejects if iOS later refuses
+to restore explicit settings.
+
+The mode defaults to `default`. Omitted options default to `['mixWithOthers']`
+for `playback` and `[]` for other categories. Playback already supports Bluetooth
+A2DP output without the `allowBluetoothA2DP` option.
 
 If your app or another audio library owns `AVAudioSession`, opt out of
 Elementary's session management before the first render or resource load:

@@ -23,7 +23,7 @@ it('rejects invalid output formats before connecting or replacing the runtime', 
   );
 });
 
-it('falls back to the current session at startup and after route changes', () => {
+it('only falls back to the current session for implicit defaults', () => {
   expect(source).toContain(
     'desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;'
   );
@@ -32,9 +32,23 @@ it('falls back to the current session at startup and after route changes', () =>
     source.indexOf('- (AVAudioSessionCategory)audioSessionCategoryFromString:')
   );
   expect(session).toMatch(
-    /configureAudioSessionWithError:&configurationError[^}]*\}\s*BOOL success = .*setActive:active error:error/
+    /error:&configurationError\]\) \{\s*if \(self.hasExplicitSessionConfiguration\) \{[^}]*\*error = configurationError;\s*return NO;\s*\}\s*NSLog\(@"\[Elementary\] Using current session:[\s\S]*setActive:active error:error/
   );
   expect(session).toContain('active && self.sessionExplicitlyInactive');
+});
+
+it('rejects failed changes before replacing the last accepted configuration', () => {
+  const configure = source.slice(
+    source.indexOf('- (void)configureAudioSession:'),
+    source.indexOf('- (void)disableAudioSessionManagement')
+  );
+  expect(configure).toMatch(
+    /applySessionCategory:requestedCategory[^}]*reject\(@"E_AUDIO_SESSION"[^}]*return;\s*\}\s*self.shouldManageAudioSession = YES;\s*self.hasExplicitSessionConfiguration = YES;/
+  );
+  expect(configure).toContain(
+    'self.desiredAudioSessionOptions = requestedOptions;'
+  );
+  expect(configure).not.toContain('setActive:');
 });
 
 it('restarts a stopped engine on reactivation without a cold start', () => {

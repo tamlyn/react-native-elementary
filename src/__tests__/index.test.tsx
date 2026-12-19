@@ -232,6 +232,43 @@ describe('react-native-elementary', () => {
       );
     });
 
+    it('forwards custom settings and surfaces the native rejection', async () => {
+      const { configureAudioSession } = require('../index');
+      const error = Object.assign(new Error('Unsupported combination'), {
+        code: 'E_AUDIO_SESSION',
+      });
+      mockElementary.configureAudioSession.mockRejectedValueOnce(error);
+      await expect(
+        configureAudioSession({
+          iosCategory: 'playAndRecord',
+          iosMode: 'voiceChat',
+          iosOptions: ['defaultToSpeaker', 'allowBluetoothHFP'],
+        })
+      ).rejects.toBe(error);
+      expect(mockElementary.configureAudioSession).toHaveBeenCalledTimes(1);
+      expect(mockElementary.configureAudioSession).toHaveBeenCalledWith(
+        'playAndRecord',
+        'voiceChat',
+        ['defaultToSpeaker', 'allowBluetoothHFP']
+      );
+    });
+
+    it('does not add playback options to other categories or an empty list', async () => {
+      const { configureAudioSession } = require('../index');
+      await configureAudioSession({ iosCategory: 'record' });
+      expect(mockElementary.configureAudioSession).toHaveBeenLastCalledWith(
+        'record',
+        'default',
+        []
+      );
+      await configureAudioSession({ iosOptions: [] });
+      expect(mockElementary.configureAudioSession).toHaveBeenLastCalledWith(
+        'playback',
+        'default',
+        []
+      );
+    });
+
     it('disableAudioSessionManagement calls native', () => {
       const { disableAudioSessionManagement } = require('../index');
       disableAudioSessionManagement();

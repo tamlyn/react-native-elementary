@@ -55,7 +55,7 @@ export interface Spec extends TurboModule {
     category: string,
     mode: string,
     options: string[]
-  ): void;
+  ): Promise<void>;
   disableAudioSessionManagement(): void;
 }
 
