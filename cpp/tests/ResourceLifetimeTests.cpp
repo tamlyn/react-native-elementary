@@ -1,6 +1,6 @@
-#include <elem/AudioBufferResource.h>
-#include <elem/Runtime.h>
 #include <cassert>
+#include <cstdint>
+#include <elem/AudioBufferResource.h>
 
 int main() {
     elem::SharedResourceMap bank;
