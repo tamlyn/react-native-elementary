@@ -5,6 +5,7 @@
 #include "PlaybackRecovery.h"
 #include "QueuedEventPoller.h"
 #include "../cpp/AudioResourceLoader.h"
+#include "../cpp/SineBank.h"
 #include "../cpp/vendor/elementary/runtime/elem/AudioBufferResource.h"
 
 static Elementary *_sharedInstance = nil;
@@ -215,6 +216,7 @@ RCT_EXPORT_MODULE();
     std::lock_guard<std::mutex> lock(_runtimeMutex);
     _fixedBlockRenderer.configure(numOutputChannels, bufferSize);
     self.runtime = std::make_shared<elem::Runtime<float>>(engineFormat.sampleRate, bufferSize);
+    elementary::registerSineBank(*self.runtime);
   }
 
   NSError *error = nil;

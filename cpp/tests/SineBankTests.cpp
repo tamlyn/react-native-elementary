@@ -2,6 +2,11 @@
 #include <cassert>
 
 int main() {
+    elem::Runtime<float> runtime(44100, 4);
+    elementary::registerSineBank(runtime);
+    auto instructions = elem::js::parseJSON(R"([[0,1,"mc.sineBank"],[3,1,"partials",[440,0.5,0]]])");
+    assert(runtime.applyInstructions(instructions.getArray()) == elem::ReturnCode::Ok());
+
     elementary::SineBank node(1, 44100, 4);
     elem::js::Array partials{440.0, 0.5, 0.0, 880.0, 0.25, 0.5};
     node.setProperty("partials", partials);

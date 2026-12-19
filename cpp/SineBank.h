@@ -4,7 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <elem/Runtime.h>
+#include "vendor/elementary/runtime/elem/Runtime.h"
 
 namespace elementary {
 // Fuse sum(gain * sin(phase + omega * elapsed)) without changing the elapsed
