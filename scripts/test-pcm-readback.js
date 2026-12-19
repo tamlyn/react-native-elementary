@@ -24,7 +24,34 @@ try {
   );
   execFileSync(executable, [path.join(root, 'cpp/__fixtures__'), temporary], {
     stdio: 'inherit',
+    timeout: 60000,
   });
+
+  const engineExecutable = path.join(temporary, 'audio-engine-readback-tests');
+  execFileSync(
+    process.env.CXX || 'clang++',
+    [
+      '-std=c++17',
+      '-pthread',
+      '-fsanitize=address,undefined',
+      '-fno-omit-frame-pointer',
+      '-DMA_ENABLE_ONLY_SPECIFIC_BACKENDS',
+      '-DMA_ENABLE_NULL',
+      '-I',
+      path.join(root, 'cpp/vendor/elementary/runtime'),
+      path.join(root, 'cpp/tests/AudioEngineReadbackTests.cpp'),
+      path.join(root, 'cpp/audioengine.cpp'),
+      path.join(root, 'cpp/AudioResourceLoader.cpp'),
+      '-o',
+      engineExecutable,
+    ],
+    { stdio: 'inherit' }
+  );
+  execFileSync(
+    engineExecutable,
+    [path.join(root, 'cpp/__fixtures__/stereo-48k.flac')],
+    { stdio: 'inherit', timeout: 60000 }
+  );
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

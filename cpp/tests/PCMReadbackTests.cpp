@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -134,6 +135,15 @@ int main(int argc, char** argv) {
         const auto result = elementary::AudioResourceLoader::loadFile("invalid", limit, true);
         assert(!result.success && result.data.empty());
     }
+    // Exact decoded-memory boundary, independently of the duration limit.
+    constexpr uint32_t maxStereoFrames = 32 * 1024 * 1024 / (2 * sizeof(float));
+    writeWav(limit, 2, 192000, maxStereoFrames);
+    {
+        const auto exact = elementary::AudioResourceLoader::loadFile("exact", limit, true);
+        assert(exact.success && exact.info.sampleCount == maxStereoFrames);
+    }
+    writeWav(limit, 2, 192000, maxStereoFrames + 1);
+    assert(!elementary::AudioResourceLoader::loadFile("over", limit, true).success);
     // Under 60s, but above 32 MiB decoded float PCM.
     writeWav(limit, 2, 192000, 192000 * 23);
     const auto oversized = elementary::AudioResourceLoader::loadFile("large", limit, true);
@@ -142,5 +152,19 @@ int main(int argc, char** argv) {
     const auto malformed = temporary + "/malformed.wav";
     { std::ofstream file(malformed); file << "not an audio file"; }
     assert(!elementary::AudioResourceLoader::loadFile("bad", malformed, true).success);
+
+    // The header declares 1000 stereo frames, but the payload is incomplete.
+    // Cover both zero decoded frames and nonempty, silently shortened imports.
+    const auto truncated = temporary + "/truncated.wav";
+    for (uint32_t payloadBytes : {0u, 1u, 4u, 1600u}) {
+        writeWav(truncated, 2, 48000, 1000);
+        std::filesystem::resize_file(truncated, 44 + payloadBytes);
+        const auto result = elementary::AudioResourceLoader::loadFile("truncated", truncated, true);
+        assert(!result.success && result.data.empty() && !result.error.empty());
+        // Ordinary playback loading keeps its existing short-read behavior.
+        const auto ordinary = elementary::AudioResourceLoader::loadFile("ordinary", truncated);
+        assert(ordinary.success && ordinary.info.sampleCount == payloadBytes / 4);
+    }
+    std::cout << "PASS header-only/partial-frame/nonempty truncated readback rejection\n";
     std::cout << "PASS admission limits, missing/malformed files and unchanged ordinary VFS loads\n";
 }

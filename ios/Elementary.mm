@@ -697,7 +697,7 @@ RCT_EXPORT_METHOD(loadAudioResource:(NSString *)key
                            rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  [self loadResource:key filePath:filePath readback:NO resolve:resolve reject:reject];
+  [self loadResource:key filePath:filePath resolve:resolve reject:reject];
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED
@@ -708,14 +708,20 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
                   resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
+  const char *keyUTF8 = [key UTF8String];
+  const char *filePathUTF8 = [filePath UTF8String];
+  if (keyUTF8 == nullptr || filePathUTF8 == nullptr) {
+    reject(@"E_LOAD_FAILED", @"Invalid key or filePath", nil);
+    return;
+  }
+  std::string keyStr = keyUTF8;
+  std::string filePathStr = filePathUTF8;
+
   // Sampler import only needs bounded PCM readback. Do not cold-start
   // AVAudioEngine here: document-picker/system UI sounds can have AudioToolbox
   // in the middle of starting IO, and touching AVAudioEngine.outputNode during
   // that window can abort the process via AURemoteIO RPC timeout.
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-    std::string keyStr = [key UTF8String];
-    std::string filePathStr = [filePath UTF8String];
-
     elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr, true);
 
     if (!result.success) {
@@ -736,7 +742,7 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
   });
 }
 
-- (void)loadResource:(NSString *)key filePath:(NSString *)filePath readback:(BOOL)readback
+- (void)loadResource:(NSString *)key filePath:(NSString *)filePath
             resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
   [self dispatchMainWithEngineInit:^{
@@ -744,7 +750,7 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
       std::string keyStr = [key UTF8String];
       std::string filePathStr = [filePath UTF8String];
 
-      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr, readback);
+      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr);
 
       if (!result.success) {
         reject(@"E_LOAD_FAILED", [NSString stringWithUTF8String:result.error.c_str()], nil);
@@ -791,7 +797,6 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
       };
 
       @synchronized(self.loadedResources) {
-        if (readback) self->_pcmReadback.put(keyStr, std::move(result));
         [self.loadedResources addObject:key];
       }
       resolve(info);
@@ -807,9 +812,15 @@ RCT_EXPORT_METHOD(readAudioResourcePCM:(NSString *)key startFrame:(double)startF
                   resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
+  const char *keyUTF8 = [key UTF8String];
+  if (keyUTF8 == nullptr) {
+    reject(@"E_PCM_READ", @"Invalid key", nil);
+    return;
+  }
+  std::string keyStr = keyUTF8;
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
     try {
-      auto pcm = self->_pcmReadback.read([key UTF8String], startFrame, frameCount);
+      auto pcm = self->_pcmReadback.read(keyStr, startFrame, frameCount);
       NSMutableArray *samples = [NSMutableArray arrayWithCapacity:pcm.size()];
       for (float value : pcm) [samples addObject:@(value)];
       resolve(samples);
@@ -829,9 +840,14 @@ RCT_EXPORT_METHOD(unloadAudioResource:(NSString *)key
                              rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
+  const char *keyUTF8 = [key UTF8String];
+  if (keyUTF8 == nullptr) {
+    resolve(@(NO));
+    return;
+  }
   // Readback-only decoder loads do not start AVAudioEngine, so always clear
   // that cache before deciding whether a live runtime exists.
-  BOOL removedReadback = self->_pcmReadback.erase([key UTF8String]);
+  BOOL removedReadback = self->_pcmReadback.erase(keyUTF8);
 
   // unloadAudioResource does not require the audio engine to be running.
   // If the engine was never initialized, only the readback cache can own it.

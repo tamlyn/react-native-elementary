@@ -68,6 +68,16 @@ namespace elementary {
             return result;
         }
 
+        // Readback imports are independent of playback: no second PCM copy,
+        // runtime lock, VFS registration, or playback-resource pruning on unload.
+        if (readback) {
+            AudioLoadResult metadata{};
+            metadata.success = true;
+            metadata.info = result.info;
+            pcmReadback.put(key, std::move(result));
+            return metadata;
+        }
+
         size_t numChannels = result.info.channels;
         size_t numSamples = result.info.sampleCount;
         std::vector<float*> channelPtrs(numChannels);
@@ -100,24 +110,17 @@ namespace elementary {
         {
             std::lock_guard<std::mutex> lock(resourceMutex);
             loadedResources.insert(key);
-            if (readback) {
-                AudioLoadResult metadata{};
-                metadata.success = true;
-                metadata.info = result.info;
-                pcmReadback.put(key, std::move(result));
-                return metadata;
-            }
         }
 
         return result;
     }
 
     bool AudioEngine::unloadAudioResource(const std::string& key) {
+        const bool removedReadback = pcmReadback.erase(key);
         bool found = false;
 
         {
             std::lock_guard<std::mutex> lock(resourceMutex);
-            pcmReadback.erase(key);
             auto it = loadedResources.find(key);
             if (it != loadedResources.end()) {
                 loadedResources.erase(it);
@@ -130,7 +133,7 @@ namespace elementary {
             proxy->runtime.pruneSharedResources();
         }
 
-        return found;
+        return found || removedReadback;
     }
 
     void AudioEngine::initializeDevice() {

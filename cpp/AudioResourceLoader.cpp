@@ -39,13 +39,20 @@ namespace elementary {
         }
 
         std::vector<float> interleavedData(totalFrames * channels);
-        ma_uint64 framesRead;
+        ma_uint64 framesRead = 0;
         ma_result readResult = ma_decoder_read_pcm_frames(&decoder, interleavedData.data(), totalFrames, &framesRead);
 
         ma_decoder_uninit(&decoder);
 
         if (readResult != MA_SUCCESS && readResult != MA_AT_END) {
             result.error = "Failed to read audio data";
+            return result;
+        }
+
+        // Length is known for admitted WAV/MP3/FLAC files (MP3 length scans
+        // the decoder). A short read is not a complete, usable import.
+        if (boundedReadback && framesRead != totalFrames) {
+            result.error = "Audio file is truncated or corrupt";
             return result;
         }
 
