@@ -253,7 +253,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
     // Native integrations apply renderer instruction batches via Runtime::applyInstructions:
     // https://www.elementary.audio/docs/guides/Native_Integrations#applyinstructions
     // The SET_PROPERTY opcode (3) comes from Elementary's Runtime.h.
-    val instruction = "[3,${nodeHash.toInt()},\"$key\",$value]"
+    val instruction = "[3,${nodeHash.toLong()},${org.json.JSONObject.quote(key)},$value]"
     val batch = "[$instruction]"
     nativeApplyInstructions(batch)
   }

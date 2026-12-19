@@ -1,6 +1,7 @@
 #include <jni.h>
 #include "react-native-elementary.h"
 #include "audioengine.h"
+#include "QueuedEvents.h"
 
 
 static std::unique_ptr<elementary::AudioEngine> audioEngine;
@@ -27,9 +28,14 @@ Java_com_elementary_ElementaryModule_nativeApplyInstructions(JNIEnv *env, jclass
 
         env->ReleaseStringUTFChars(instructions, instrCStr);
 
-        auto jsonInstructions = elem::js::parseJSON(instrStr);
-
-        audioEngine->getProxy().applyInstructions(jsonInstructions.getArray());
+        try {
+            auto jsonInstructions = elem::js::parseJSON(instrStr);
+            if (jsonInstructions.isArray()) {
+                audioEngine->getProxy().applyInstructions(jsonInstructions.getArray());
+            }
+        } catch (const std::exception&) {
+            // Ignore malformed instruction payloads instead of aborting via uncaught JNI exception.
+        }
     }
 }
 
@@ -170,38 +176,12 @@ JNIEXPORT jstring JNICALL
 Java_com_elementary_ElementaryModule_nativeProcessQueuedEvents(JNIEnv *env, jclass type) {
     if (!audioEngine) return env->NewStringUTF("[]");
 
-    auto& runtime = audioEngine->getRuntime();
+    // Hold runtimeMutex while draining queued events so Main-thread polling
+    // never races JS-thread applyInstructions / resource mutations. On
+    // contention, leave events queued until the next poll tick (matches iOS).
+    std::unique_lock<std::mutex> lock(audioEngine->getProxy().runtimeMutex, std::try_to_lock);
+    if (!lock.owns_lock()) return env->NewStringUTF("[]");
 
-    std::string json = "[";
-    bool first = true;
-
-    runtime.processQueuedEvents([&](std::string const& eventType, elem::js::Value data) {
-        if (!first) json += ",";
-        first = false;
-
-        json += "{\"type\":\"" + eventType + "\"";
-
-        if (data.isObject()) {
-            auto const& obj = data.getObject();
-            for (auto const& [key, val] : obj) {
-                json += ",\"" + key + "\":";
-                if (val.isNumber()) {
-                    char buf[64];
-                    snprintf(buf, sizeof(buf), "%g", (double)(elem::js::Number) val);
-                    json += buf;
-                } else if (val.isString()) {
-                    json += "\"" + (std::string)(elem::js::String) val + "\"";
-                }
-            }
-        } else if (data.isNumber()) {
-            char buf[64];
-            snprintf(buf, sizeof(buf), "%g", (double)(elem::js::Number) data);
-            json += ",\"data\":" + std::string(buf);
-        }
-
-        json += "}";
-    });
-
-    json += "]";
+    auto json = elementary::drainAndroidEvents(audioEngine->getRuntime());
     return env->NewStringUTF(json.c_str());
 }

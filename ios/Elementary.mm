@@ -600,26 +600,23 @@ RCT_EXPORT_METHOD(getAudioInfo:(RCTPromiseResolveBlock)resolve
 RCT_EXPORT_METHOD(applyInstructions:(NSString *)message)
 #endif
 {
-  // Fast path: engine already initialized — process synchronously.
-  if (self.audioEngineInitialized) {
-    auto parsed = elem::js::parseJSON([message UTF8String]);
-    if (parsed.isArray()) {
-      std::lock_guard<std::mutex> lock(_runtimeMutex);
-      self.runtime->applyInstructions(parsed.getArray());
+  void (^apply)(void) = ^{
+    try {
+      auto parsed = elem::js::parseJSON([message UTF8String]);
+      if (parsed.isArray()) {
+        std::lock_guard<std::mutex> lock(self->_runtimeMutex);
+        if (self.runtime != nullptr) self.runtime->applyInstructions(parsed.getArray());
+      }
+    } catch (const std::exception& error) {
+      NSLog(@"[Elementary] Invalid instructions: %s", error.what());
     }
+  };
+  if (self.audioEngineInitialized) {
+    apply();
     return;
   }
-
-  // Cold path: engine not yet initialized. Dispatch to main thread to
-  // avoid AURemoteIO::Cleanup RPC timeout when accessing AVAudioEngine.
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (![self initializeAudioEngineIfNeeded]) return;
-
-    auto parsed = elem::js::parseJSON([message UTF8String]);
-    if (parsed.isArray()) {
-      std::lock_guard<std::mutex> lock(self->_runtimeMutex);
-      self.runtime->applyInstructions(parsed.getArray());
-    }
+    if ([self initializeAudioEngineIfNeeded]) apply();
   });
 }
 
