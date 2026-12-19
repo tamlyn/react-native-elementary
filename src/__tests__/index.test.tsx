@@ -228,7 +228,7 @@ describe('react-native-elementary', () => {
       expect(mockElementary.configureAudioSession).toHaveBeenCalledWith(
         'playback',
         'default',
-        ['mixWithOthers', 'allowBluetoothA2DP']
+        ['mixWithOthers']
       );
     });
 

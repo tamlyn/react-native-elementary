@@ -55,8 +55,10 @@ RCT_EXPORT_MODULE();
     self.audioSessionActive = NO;
     self.desiredAudioSessionCategory = AVAudioSessionCategoryPlayback;
     self.desiredAudioSessionMode = AVAudioSessionModeDefault;
-    self.desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers |
-                                      AVAudioSessionCategoryOptionAllowBluetoothA2DP;
+    // Playback already routes to A2DP outputs. Adding the Bluetooth A2DP option here
+    // narrows the allowed routes to Bluetooth headphones, which iOS rejects when
+    // none are connected (-12981 AllowedRouteTypes / -50).
+    self.desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;
     self.audioEngineInitialized = NO;
   }
   return self;
@@ -117,8 +119,12 @@ RCT_EXPORT_MODULE();
   // Configure and activate the audio session before creating AVAudioEngine.
   NSError *sessionError = nil;
   if (![self setAudioSessionActive:YES error:&sessionError]) {
-    NSLog(@"[Elementary] Failed to activate audio session: %@", sessionError.localizedDescription);
-    return NO;
+    // A rejected category/options request must not make audio unavailable:
+    // keep the current session. If even that can't be activated, report the
+    // failure so the loader's E_AUDIO_ENGINE retry handles it.
+    if (![self activateCurrentAudioSessionAfterConfigurationError:sessionError]) {
+      return NO;
+    }
   }
 
 #if TARGET_OS_SIMULATOR
@@ -337,8 +343,9 @@ RCT_EXPORT_MODULE();
 
     NSError *error = nil;
     strongSelf.audioSessionActive = NO;
-    if (![strongSelf setAudioSessionActive:YES error:&error]) {
-      NSLog(@"[Elementary] Failed to reactivate audio session after config change: %@", error.localizedDescription);
+    if (![strongSelf setAudioSessionActive:YES error:&error]
+        && ![strongSelf activateCurrentAudioSessionAfterConfigurationError:error]) {
+      // No session at all: restarting would fail again on every notification.
       return;
     }
     // Resize the runtime while the engine is stopped so no callback can observe
@@ -408,6 +415,19 @@ RCT_EXPORT_MODULE();
   NSLog(@"[Elementary] Configured audio session: category=%@, mode=%@, options=%lu, IOBufferDuration=%.4fs",
         session.category, session.mode, (unsigned long)session.categoryOptions, session.IOBufferDuration);
   return YES;
+}
+
+- (BOOL)activateCurrentAudioSessionAfterConfigurationError:(NSError *)configurationError {
+  NSLog(@"[Elementary] Failed to configure audio session, continuing with current session: %@",
+        configurationError.localizedDescription);
+  NSError *activationError = nil;
+  if ([[AVAudioSession sharedInstance] setActive:YES error:&activationError]) {
+    self.audioSessionActive = YES;
+    return YES;
+  }
+  NSLog(@"[Elementary] Failed to activate current audio session: %@",
+        activationError.localizedDescription);
+  return NO;
 }
 
 - (BOOL)setAudioSessionActive:(BOOL)active error:(NSError **)error {
@@ -513,7 +533,19 @@ RCT_EXPORT_METHOD(activateAudioSession:(RCTPromiseResolveBlock)resolve
     return;
   }
 
-  resolve(@(YES));
+  // Deactivating the session on background stops AVAudioEngine, and
+  // reactivating it does not restart the engine. Restart an engine that
+  // was already initialised; leave a cold one to the normal startup path.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.audioEngineInitialized && self.audioEngine != nil && !self.audioEngine.isRunning) {
+      NSError *engineError = nil;
+      if (![self.audioEngine startAndReturnError:&engineError]) {
+        reject(@"E_AUDIO_ENGINE", @"Failed to restart the audio engine", engineError);
+        return;
+      }
+    }
+    resolve(@(YES));
+  });
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED

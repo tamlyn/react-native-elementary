@@ -79,7 +79,7 @@ import { configureAudioSession } from 'react-native-elementary';
 configureAudioSession({
   iosCategory: 'playback',
   iosMode: 'default',
-  iosOptions: ['mixWithOthers', 'allowBluetoothA2DP'],
+  iosOptions: ['mixWithOthers'],
 });
 ```
 

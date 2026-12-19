@@ -87,7 +87,7 @@ export function deactivateAudioSession(): Promise<boolean> {
 export function configureAudioSession({
   iosCategory = 'playback',
   iosMode = 'default',
-  iosOptions = ['mixWithOthers', 'allowBluetoothA2DP'],
+  iosOptions = ['mixWithOthers'],
 }: AudioSessionOptions = {}): void {
   ElementaryModule.configureAudioSession(iosCategory, iosMode, iosOptions);
 }

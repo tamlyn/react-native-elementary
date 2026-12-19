@@ -23,6 +23,26 @@ it('rejects invalid output formats before connecting or replacing the runtime', 
   );
 });
 
+it('falls back to the current session at startup and after route changes', () => {
+  expect(source).toContain(
+    'desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;'
+  );
+  expect(
+    source.match(/activateCurrentAudioSessionAfterConfigurationError:/g)
+  ).toHaveLength(3);
+  expect(source).toContain('setActive:YES error:&activationError');
+});
+
+it('restarts a stopped engine on reactivation without a cold start', () => {
+  const activate = source.slice(
+    source.indexOf('- (void)activateAudioSession:'),
+    source.indexOf('- (void)deactivateAudioSession:')
+  );
+  expect(activate).toContain('!self.audioEngine.isRunning');
+  expect(activate).toContain('startAndReturnError:&engineError');
+  expect(activate).not.toContain('initializeAudioEngineIfNeeded');
+});
+
 it('does not initialize the audio engine to report diagnostics', () => {
   const diagnostics = source.slice(
     source.indexOf('RCT_EXPORT_METHOD(getAudioInfo:'),
