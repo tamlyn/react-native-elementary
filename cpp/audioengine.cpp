@@ -61,11 +61,21 @@ namespace elementary {
         }
     }
 
-    AudioLoadResult AudioEngine::loadAudioResource(const std::string& key, const std::string& filePath) {
-        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath);
+    AudioLoadResult AudioEngine::loadAudioResource(const std::string& key, const std::string& filePath, bool readback) {
+        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath, readback);
 
         if (!result.success) {
             return result;
+        }
+
+        // Readback imports are independent of playback: no second PCM copy,
+        // runtime lock, VFS registration, or playback-resource pruning on unload.
+        if (readback) {
+            AudioLoadResult metadata{};
+            metadata.success = true;
+            metadata.info = result.info;
+            pcmReadback.put(key, std::move(result));
+            return metadata;
         }
 
         size_t numChannels = result.info.channels;
@@ -106,6 +116,7 @@ namespace elementary {
     }
 
     bool AudioEngine::unloadAudioResource(const std::string& key) {
+        const bool removedReadback = pcmReadback.erase(key);
         bool found = false;
 
         {
@@ -122,7 +133,7 @@ namespace elementary {
             proxy->runtime.pruneSharedResources();
         }
 
-        return found;
+        return found || removedReadback;
     }
 
     void AudioEngine::initializeDevice() {
