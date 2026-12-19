@@ -119,12 +119,8 @@ RCT_EXPORT_MODULE();
   // Configure and activate the audio session before creating AVAudioEngine.
   NSError *sessionError = nil;
   if (![self setAudioSessionActive:YES error:&sessionError]) {
-    // A rejected category/options request must not make audio unavailable:
-    // keep the current session. If even that can't be activated, report the
-    // failure so the loader's E_AUDIO_ENGINE retry handles it.
-    if (![self activateCurrentAudioSessionAfterConfigurationError:sessionError]) {
-      return NO;
-    }
+    NSLog(@"[Elementary] Failed to activate audio session: %@", sessionError.localizedDescription);
+    return NO;
   }
 
 #if TARGET_OS_SIMULATOR
@@ -343,9 +339,8 @@ RCT_EXPORT_MODULE();
 
     NSError *error = nil;
     strongSelf.audioSessionActive = NO;
-    if (![strongSelf setAudioSessionActive:YES error:&error]
-        && ![strongSelf activateCurrentAudioSessionAfterConfigurationError:error]) {
-      // No session at all: restarting would fail again on every notification.
+    if (![strongSelf setAudioSessionActive:YES error:&error]) {
+      NSLog(@"[Elementary] Failed to reactivate audio session after config change: %@", error.localizedDescription);
       return;
     }
     // Resize the runtime while the engine is stopped so no callback can observe
@@ -417,19 +412,6 @@ RCT_EXPORT_MODULE();
   return YES;
 }
 
-- (BOOL)activateCurrentAudioSessionAfterConfigurationError:(NSError *)configurationError {
-  NSLog(@"[Elementary] Failed to configure audio session, continuing with current session: %@",
-        configurationError.localizedDescription);
-  NSError *activationError = nil;
-  if ([[AVAudioSession sharedInstance] setActive:YES error:&activationError]) {
-    self.audioSessionActive = YES;
-    return YES;
-  }
-  NSLog(@"[Elementary] Failed to activate current audio session: %@",
-        activationError.localizedDescription);
-  return NO;
-}
-
 - (BOOL)setAudioSessionActive:(BOOL)active error:(NSError **)error {
   if (!self.shouldManageAudioSession) {
     return YES;
@@ -452,13 +434,16 @@ RCT_EXPORT_MODULE();
 }
 
 - (BOOL)setAudioSessionActiveOnMainThread:(BOOL)active error:(NSError **)error {
+  // A delayed route restart or interruption must not undo deactivation.
+  if (active && self.sessionExplicitlyInactive) return NO;
   if (self.audioSessionActive == active) {
     return YES;
   }
 
-
-  if (active && ![self configureAudioSessionWithError:error]) {
-    return NO;
+  NSError *configurationError = nil;
+  if (active && ![self configureAudioSessionWithError:&configurationError]) {
+    // Playback may still work with the current category. Only activation is fatal.
+    NSLog(@"[Elementary] Using current session: %@", configurationError.localizedDescription);
   }
 
   BOOL success = [[AVAudioSession sharedInstance] setActive:active error:error];
@@ -527,16 +512,14 @@ RCT_EXPORT_METHOD(activateAudioSession:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  NSError *error = nil;
-  if (![self setAudioSessionActive:YES error:&error]) {
-    reject(@"E_AUDIO_SESSION", @"Failed to activate audio session", error);
-    return;
-  }
-
-  // Deactivating the session on background stops AVAudioEngine, and
-  // reactivating it does not restart the engine. Restart an engine that
-  // was already initialised; leave a cold one to the normal startup path.
   dispatch_async(dispatch_get_main_queue(), ^{
+    self.sessionExplicitlyInactive = NO;
+    NSError *error = nil;
+    if (![self setAudioSessionActive:YES error:&error]) {
+      reject(@"E_AUDIO_SESSION", @"Failed to activate audio session", error);
+      return;
+    }
+    // Reactivating the session does not restart a previously stopped engine.
     if (self.audioEngineInitialized && self.audioEngine != nil && !self.audioEngine.isRunning) {
       NSError *engineError = nil;
       if (![self.audioEngine startAndReturnError:&engineError]) {
@@ -556,13 +539,19 @@ RCT_EXPORT_METHOD(deactivateAudioSession:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  NSError *error = nil;
-  if (![self setAudioSessionActive:NO error:&error]) {
-    reject(@"E_AUDIO_SESSION", @"Failed to deactivate audio session", error);
-    return;
-  }
-
-  resolve(@(YES));
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.shouldManageAudioSession) {
+      self.sessionExplicitlyInactive = YES;
+      [self.audioEngine pause];
+    }
+    NSError *error = nil;
+    if (![self setAudioSessionActive:NO error:&error]) {
+      self.audioSessionActive = NO;
+      reject(@"E_AUDIO_SESSION", @"Failed to deactivate audio session", error);
+      return;
+    }
+    resolve(@(YES));
+  });
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED

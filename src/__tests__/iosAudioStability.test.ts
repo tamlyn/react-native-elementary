@@ -27,10 +27,14 @@ it('falls back to the current session at startup and after route changes', () =>
   expect(source).toContain(
     'desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;'
   );
-  expect(
-    source.match(/activateCurrentAudioSessionAfterConfigurationError:/g)
-  ).toHaveLength(3);
-  expect(source).toContain('setActive:YES error:&activationError');
+  const session = source.slice(
+    source.indexOf('- (BOOL)setAudioSessionActiveOnMainThread:'),
+    source.indexOf('- (AVAudioSessionCategory)audioSessionCategoryFromString:')
+  );
+  expect(session).toMatch(
+    /configureAudioSessionWithError:&configurationError[^}]*\}\s*BOOL success = .*setActive:active error:error/
+  );
+  expect(session).toContain('active && self.sessionExplicitlyInactive');
 });
 
 it('restarts a stopped engine on reactivation without a cold start', () => {
@@ -38,7 +42,12 @@ it('restarts a stopped engine on reactivation without a cold start', () => {
     source.indexOf('- (void)activateAudioSession:'),
     source.indexOf('- (void)deactivateAudioSession:')
   );
-  expect(activate).toContain('!self.audioEngine.isRunning');
+  expect(activate).toMatch(
+    /dispatch_async[\s\S]*sessionExplicitlyInactive = NO;[\s\S]*setAudioSessionActive:YES[\s\S]*!self.audioEngine.isRunning/
+  );
+  expect(source).toMatch(
+    /sessionExplicitlyInactive = YES;\s*\[self.audioEngine pause\];[\s\S]*setAudioSessionActive:NO/
+  );
   expect(activate).toContain('startAndReturnError:&engineError');
   expect(activate).not.toContain('initializeAudioEngineIfNeeded');
 });
