@@ -58,7 +58,7 @@ const ElementaryModule =
     }
   );
 
-/** Returns the device audio sample rate */
+/** Returns the DSP sample rate (44100 Hz), independent of the output route */
 export function getSampleRate(): Promise<number> {
   return ElementaryModule.getSampleRate();
 }

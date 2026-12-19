@@ -6,7 +6,7 @@ const source = fs.readFileSync(
   'utf8'
 );
 
-it('rejects invalid output formats before connecting or replacing the runtime', () => {
+it('checks the output format before connecting or restarting the engine', () => {
   expect(source).toContain('std::isfinite(format.sampleRate)');
   const initializer = source.slice(
     source.indexOf('- (BOOL)initializeAudioEngineIfNeeded'),
@@ -18,9 +18,9 @@ it('rejects invalid output formats before connecting or replacing the runtime', 
   const route = source.slice(
     source.indexOf('- (void)handleEngineConfigChange:')
   );
-  expect(route.indexOf('hasUsableOutputFormat:newFormat')).toBeLessThan(
-    route.indexOf('strongSelf.runtime =')
-  );
+  const guard = route.indexOf('hasUsableOutputFormat:newFormat');
+  expect(guard).toBeGreaterThanOrEqual(0);
+  expect(guard).toBeLessThan(route.indexOf('startAndReturnError'));
 });
 
 it('does not initialize the audio engine to report diagnostics', () => {
