@@ -38,6 +38,11 @@ jobs:
           clang++ -std=c++17 -Icpp/vendor/elementary/runtime cpp/tests/ResourceLifetimeTests.cpp -o /tmp/resource-tests
           /tmp/resource-tests
 
+      - name: Check sine bank output
+        run: |
+          clang++ -std=c++17 -Icpp/vendor/elementary/runtime cpp/tests/SineBankTests.cpp -o /tmp/sine-bank-tests
+          /tmp/sine-bank-tests
+
       - name: Native audio stability regressions
         run: |
           clang++ -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer ios/tests/AudioStabilityTests.cpp -o /tmp/audio-stability-tests
