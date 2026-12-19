@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include "vendor/elementary/runtime/elem/Runtime.h"
 
 namespace elementary {
