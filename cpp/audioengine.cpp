@@ -120,7 +120,7 @@ namespace elementary {
 
         if (found) {
             std::lock_guard<std::mutex> lock(proxy->runtimeMutex);
-            proxy->runtime.pruneSharedResources();
+            proxy->runtime.removeSharedResource(key);
         }
 
         return found || removedReadback;

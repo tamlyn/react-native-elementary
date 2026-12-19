@@ -1,0 +1,19 @@
+diff --git a/runtime/elem/Runtime.h b/runtime/elem/Runtime.h
+index 9f1016b..e98d9d8 100644
+--- a/runtime/elem/Runtime.h
++++ b/runtime/elem/Runtime.h
+@@ -93,2 +93,6 @@ namespace elem
+
++        // Release only this registration. Active voices keep their shared pointers;
++        // other samples may be leased by JS without an attached voice yet.
++        void removeSharedResource(std::string const& name) { sharedResourceMap.remove(name); }
++
+         // Removes unused resources from the map
+diff --git a/runtime/elem/SharedResource.h b/runtime/elem/SharedResource.h
+index 15db957..99dd2de 100644
+--- a/runtime/elem/SharedResource.h
++++ b/runtime/elem/SharedResource.h
+@@ -56,2 +56,3 @@ namespace elem
+         KeyViewType keys();
++        void remove(std::string const& name) { resources.erase(name); }
+         void prune();

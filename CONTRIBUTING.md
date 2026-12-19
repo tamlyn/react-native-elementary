@@ -6,7 +6,9 @@ We want this community to be friendly and respectful to each other. Please follo
 
 ## Development workflow
 
-To get started with the project, run `yarn` in the root directory to install the required dependencies for each package:
+Run `git submodule update --init --recursive` and `yarn prepare:runtime` before building native code. This applies the tracked header changes to the Elementary checkout, so Git will report a modified submodule. Do not commit a new submodule revision for these changes. CI and `prepack` apply them too. The npm package includes the resulting headers.
+
+Run `yarn` in the root directory to install dependencies for each package:
 
 ```sh
 yarn

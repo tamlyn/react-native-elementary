@@ -32,6 +32,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Check shared resource lifetime
+        run: |
+          sh scripts/prepare-runtime.sh
+          clang++ -std=c++17 -Icpp/vendor/elementary/runtime cpp/tests/ResourceLifetimeTests.cpp -o /tmp/resource-tests
+          /tmp/resource-tests
+
       - name: Native audio stability regressions
         run: |
           clang++ -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer ios/tests/AudioStabilityTests.cpp -o /tmp/audio-stability-tests
@@ -51,6 +57,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v3
+        with:
+          submodules: recursive
 
       - name: Setup
         uses: ./.github/actions/setup
@@ -70,6 +78,9 @@ jobs:
 
       - name: Setup
         uses: ./.github/actions/setup
+
+      - name: Prepare native runtime
+        run: yarn prepare:runtime
 
       - name: Cache turborepo for Android
         uses: actions/cache@v3
@@ -126,6 +137,9 @@ jobs:
 
       - name: Setup
         uses: ./.github/actions/setup
+
+      - name: Prepare native runtime
+        run: yarn prepare:runtime
 
       - name: Cache turborepo for iOS
         uses: actions/cache@v3

@@ -44,14 +44,15 @@
     "test:pcm-readback": "node scripts/test-pcm-readback.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint babel.config.js scripts src example example_old --ext .js,.ts,.tsx",
-    "prepack": "bob build",
+    "prepare:runtime": "sh scripts/prepare-runtime.sh",
+    "prepack": "yarn prepare:runtime && bob build",
     "release": "release-it",
     "example": "yarn --cwd example",
     "example_old": "yarn --cwd example_old",
     "example-expo": "yarn --cwd example-expo",
     "build:android": "cd example/android && ./gradlew assembleDebug --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a",
     "build:ios": "cd example/ios && xcodebuild -workspace ExampleNewArch.xcworkspace -scheme ExampleNewArch -configuration Debug -sdk iphonesimulator CC=clang CPLUSPLUS=clang++ LD=clang LDPLUSPLUS=clang++ GCC_OPTIMIZATION_LEVEL=0 GCC_PRECOMPILE_PREFIX_HEADER=YES ASSETCATALOG_COMPILER_OPTIMIZATION=time DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO",
-    "bootstrap": "yarn example && yarn install && yarn example pods",
+    "bootstrap": "yarn prepare:runtime && yarn example && yarn install && yarn example pods",
     "clean": "del-cli android/build example/android/build example/android/app/build example/ios/build"
   },
   "keywords": [
