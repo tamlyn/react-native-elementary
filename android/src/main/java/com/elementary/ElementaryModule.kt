@@ -36,6 +36,8 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private var audioFocusRequest: AudioFocusRequest? = null
   private var hasAudioFocus = false
+  private var sessionEnabled = true
+  private var hostPaused = false
   private var eventPollHandler: Handler? = null
   private var eventPollRunnable: Runnable? = null
   private var eventPollIntervalMs: Long = 33 // Default ~30Hz
@@ -45,6 +47,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     when (focusChange) {
       AudioManager.AUDIOFOCUS_GAIN -> {
+        if (hostPaused || !sessionEnabled) return@OnAudioFocusChangeListener
         Log.d(TAG, "Audio focus gained, restarting device")
         hasAudioFocus = true
         nativeStartDevice()
@@ -72,7 +75,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
       if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
         Log.d(TAG, "Audio becoming noisy (headphones disconnected), restarting device")
         nativeStopDevice()
-        nativeStartDevice()
+        if (sessionEnabled && !hostPaused && hasAudioFocus) nativeStartDevice()
       }
     }
   }
@@ -93,12 +96,21 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun activateAudioSession(promise: Promise) {
-    promise.resolve(true)
+    reactApplicationContext.runOnUiQueueThread {
+      sessionEnabled = true
+      resumePlayback()
+      promise.resolve(!hostPaused && hasAudioFocus && nativeIsDeviceRunning())
+    }
   }
 
   @ReactMethod
   fun deactivateAudioSession(promise: Promise) {
-    promise.resolve(true)
+    reactApplicationContext.runOnUiQueueThread {
+      sessionEnabled = false
+      nativeStopDevice()
+      abandonAudioFocus()
+      promise.resolve(true)
+    }
   }
 
   @ReactMethod
@@ -316,6 +328,12 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   override fun onHostResume() {
+    hostPaused = false
+    resumePlayback()
+  }
+
+  private fun resumePlayback() {
+    if (hostPaused || !sessionEnabled) return
     if (!hasAudioFocus) {
       Log.d(TAG, "Host resumed without audio focus, re-requesting")
       requestAudioFocus()
@@ -327,7 +345,11 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  override fun onHostPause() {}
+  override fun onHostPause() {
+    nativeStopDevice()
+    hostPaused = true
+    abandonAudioFocus()
+  }
 
   override fun onHostDestroy() {
     stopEventPolling()
