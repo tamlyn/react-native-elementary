@@ -41,11 +41,11 @@
   ],
   "scripts": {
     "test": "jest",
-    "test:pcm-readback": "node scripts/test-pcm-readback.js",
+    "test:pcm-readback": "sh scripts/prepare-runtime.sh && node scripts/test-pcm-readback.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint babel.config.js scripts src example example_old --ext .js,.ts,.tsx",
     "prepare:runtime": "sh scripts/prepare-runtime.sh",
-    "prepack": "yarn prepare:runtime && bob build",
+    "prepack": "sh scripts/prepare-runtime.sh && bob build",
     "release": "release-it",
     "example": "yarn --cwd example",
     "example_old": "yarn --cwd example_old",

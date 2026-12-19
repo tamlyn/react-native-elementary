@@ -52,6 +52,8 @@ example_old/vendor/
 # node.js
 #
 node_modules/
+/cpp/vendor/elementary/
+/cpp/vendor/.runtime.*/
 npm-debug.log
 yarn-debug.log
 yarn-error.log
