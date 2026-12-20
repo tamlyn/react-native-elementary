@@ -71,7 +71,7 @@ const MyComponent = () => {
 The absolute frequency must be below half the engine rate. An invalid partial
 rejects the entire bank instead of silently dropping frequencies.
 
-## iOS audio session
+## Audio session
 
 For simple playback apps, no setup is required. `react-native-elementary` lazily
 configures and activates an iOS `AVAudioSession` with playback-oriented defaults
@@ -106,12 +106,21 @@ import { disableAudioSessionManagement } from 'react-native-elementary';
 disableAudioSessionManagement();
 ```
 
-`activateAudioSession()` and `deactivateAudioSession()` control playback on
-both platforms. Android requests focus on the first render or activation, not
-on import. Activation returns `false` if the host is paused, focus is denied or
-the device doesn't start. This reports current playback readiness; call
-`deactivateAudioSession()` to prevent later automatic resumption. Only the
-configuration and management opt-out helpers are iOS-specific.
+Call `await activateAudioSession()` before the first render or playback load
+when using `lifecycle: 'manual'` or `disableAudioSessionManagement()`. Check
+for `false` on Android (focus or device unavailable). Call `deactivateAudioSession()`
+to stop. Manual mode leaves backgrounding and resumption after interruptions or
+iOS route changes to the app. The host must meet OS background playback rules.
+Disabling management also leaves iOS session activation and Android focus to the host.
+
+Android requests focus at first render or activation, not module import. Configure
+before playback or after deactivation. `androidAudioFocus` accepts `gain` (default),
+`transient`, `transientMayDuck` or `none`. Focus request attributes default to
+`androidUsage: 'media'` and `androidContentType: 'music'`; `game` usage and `speech`
+or `sonification` content are also supported. `androidDucking: 'pause'` requests
+pause on duckable loss; `'system'` lets Android duck automatically where supported.
+Explicit focus loss callbacks still stop playback. Automatic mode follows Android
+host pause/resume and only resumes iOS interruptions when iOS recommends it.
 
 ## Reading audio files
 

@@ -48,13 +48,18 @@ export interface Spec extends TurboModule {
   stopEventPolling(): Promise<boolean>;
   configureEventPolling(intervalMs: number): Promise<boolean>;
 
-  // iOS audio session (no-ops on Android)
+  // Playback lifecycle and platform-specific session policy
   activateAudioSession(): Promise<boolean>;
   deactivateAudioSession(): Promise<boolean>;
   configureAudioSession(
     category: string,
     mode: string,
-    options: string[]
+    options: string[],
+    lifecycle: string,
+    focus: string,
+    usage: string,
+    content: string,
+    ducking: string
   ): Promise<void>;
   disableAudioSessionManagement(): void;
 }

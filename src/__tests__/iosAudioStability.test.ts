@@ -23,6 +23,23 @@ it('checks the output format before connecting or restarting the engine', () => 
   expect(guard).toBeLessThan(route.indexOf('startAndReturnError'));
 });
 
+it('leaves manual recovery to the app and honors the iOS resume hint', () => {
+  const interruption = source.slice(
+    source.indexOf('- (void)handleAudioInterruption:'),
+    source.indexOf('- (void)handleEngineConfigChange:')
+  );
+  expect(interruption).toMatch(
+    /!strongSelf.manualLifecycle && \(options & AVAudioSessionInterruptionOptionShouldResume\)[\s\S]*if \(!resume\) strongSelf.sessionExplicitlyInactive = YES;[\s\S]*endInterruption\(resume\)/
+  );
+  const route = source.slice(
+    source.indexOf('- (void)handleEngineConfigChange:')
+  );
+  expect(route).toContain(
+    'if (strongSelf.manualLifecycle) strongSelf.sessionExplicitlyInactive = YES;'
+  );
+  expect(route).toContain('settle(generation) && !settledSelf.manualLifecycle');
+});
+
 it('only falls back to the current session for implicit defaults', () => {
   expect(source).toContain(
     'desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;'

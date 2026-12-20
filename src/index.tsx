@@ -34,6 +34,11 @@ export type IOSAudioSessionOption =
   | 'interruptSpokenAudioAndMixWithOthers';
 
 export type AudioSessionOptions = {
+  lifecycle?: 'automatic' | 'manual';
+  androidAudioFocus?: 'gain' | 'transient' | 'transientMayDuck' | 'none';
+  androidUsage?: 'media' | 'game';
+  androidContentType?: 'music' | 'speech' | 'sonification';
+  androidDucking?: 'pause' | 'system';
   iosCategory?: IOSAudioSessionCategory;
   iosMode?: IOSAudioSessionMode;
   iosOptions?: IOSAudioSessionOption[];
@@ -78,11 +83,14 @@ export function deactivateAudioSession(): Promise<boolean> {
 }
 
 /**
- * Configure Elementary's native iOS audio session before creating/using the renderer.
- * Await before rendering. Rejects if iOS refuses the requested settings.
- * Resolves without changing audio focus on Android.
+ * Configure playback policy before using the renderer. Await before rendering.
  */
 export function configureAudioSession({
+  lifecycle = 'automatic',
+  androidAudioFocus = 'gain',
+  androidUsage = 'media',
+  androidContentType = 'music',
+  androidDucking = 'pause',
   iosCategory = 'playback',
   iosMode = 'default',
   iosOptions = iosCategory === 'playback' ? ['mixWithOthers'] : [],
@@ -90,14 +98,17 @@ export function configureAudioSession({
   return ElementaryModule.configureAudioSession(
     iosCategory,
     iosMode,
-    iosOptions
+    iosOptions,
+    lifecycle,
+    androidAudioFocus,
+    androidUsage,
+    androidContentType,
+    androidDucking
   );
 }
 
 /**
- * Disable Elementary's internal iOS audio session management.
- * Use this when the host app or another audio library owns AVAudioSession.
- * No-ops on Android.
+ * Leave AVAudioSession or Android audio focus to the host. Activate manually.
  */
 export function disableAudioSessionManagement(): void {
   ElementaryModule.disableAudioSessionManagement();

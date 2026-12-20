@@ -38,6 +38,12 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private var hasAudioFocus = false
   private var sessionEnabled = true
   private var playbackRequested = false
+  private var manualLifecycle = false
+  private var focusGain = AudioManager.AUDIOFOCUS_GAIN
+  private var focusUsage = AudioAttributes.USAGE_MEDIA
+  private var focusContent = AudioAttributes.CONTENT_TYPE_MUSIC
+  private var pauseWhenDucked = true
+  private var focusRequested = false
   private var hostPaused = false
   private var eventPollHandler: Handler? = null
   private var eventPollRunnable: Runnable? = null
@@ -46,25 +52,28 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private var hasEventListeners: Boolean = false
 
   private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    if (!focusRequested) return@OnAudioFocusChangeListener
     when (focusChange) {
       AudioManager.AUDIOFOCUS_GAIN -> {
-        if (!playbackRequested || hostPaused || !sessionEnabled) return@OnAudioFocusChangeListener
+        if (!playbackRequested || !sessionEnabled || (!manualLifecycle && hostPaused)) return@OnAudioFocusChangeListener
         Log.d(TAG, "Audio focus gained, restarting device")
         hasAudioFocus = true
         nativeStartDevice()
       }
       AudioManager.AUDIOFOCUS_LOSS -> {
-        Log.d(TAG, "Audio focus lost permanently, stopping device")
+        sessionEnabled = false
+        abandonAudioFocus()
         hasAudioFocus = false
         nativeStopDevice()
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-        Log.d(TAG, "Audio focus lost transiently, stopping device")
+        if (manualLifecycle) sessionEnabled = false
         hasAudioFocus = false
         nativeStopDevice()
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-        Log.d(TAG, "Audio focus lost (duck), stopping device")
+        // Android handles automatic ducking when supported. Pause on a delivered loss.
+        if (manualLifecycle) sessionEnabled = false
         hasAudioFocus = false
         nativeStopDevice()
       }
@@ -74,9 +83,9 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private val noisyAudioReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-        Log.d(TAG, "Audio becoming noisy (headphones disconnected), restarting device")
+        if (manualLifecycle) return
         nativeStopDevice()
-        if (sessionEnabled && !hostPaused && hasAudioFocus) nativeStartDevice()
+        if (playbackRequested && sessionEnabled && !hostPaused && (focusGain == 0 || hasAudioFocus)) nativeStartDevice()
       }
     }
   }
@@ -94,7 +103,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   fun applyInstructions(message: String) {
     nativeApplyInstructions(message)
     reactApplicationContext.runOnUiQueueThread {
-      if (!playbackRequested && sessionEnabled) {
+      if (!playbackRequested && sessionEnabled && !manualLifecycle) {
         playbackRequested = true
         resumePlayback()
       }
@@ -104,14 +113,14 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun activateAudioSession(promise: Promise) {
     reactApplicationContext.runOnUiQueueThread {
-      if (hostPaused) {
+      if (!manualLifecycle && hostPaused) {
         promise.resolve(false)
         return@runOnUiQueueThread
       }
-      sessionEnabled = true
       playbackRequested = true
+      sessionEnabled = true
       resumePlayback()
-      promise.resolve(hasAudioFocus && nativeIsDeviceRunning())
+      promise.resolve((manualLifecycle || !hostPaused) && (focusGain == 0 || hasAudioFocus) && nativeIsDeviceRunning())
     }
   }
 
@@ -126,14 +135,46 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun configureAudioSession(category: String, mode: String, options: com.facebook.react.bridge.ReadableArray, promise: Promise) {
-    // Only iOS has AVAudioSession. Leave Android audio focus alone.
-    promise.resolve(null)
+  fun configureAudioSession(category: String, mode: String, options: com.facebook.react.bridge.ReadableArray,
+                            lifecycle: String, focus: String, usage: String, content: String, ducking: String, promise: Promise) {
+    val gain = when (focus) {
+      "gain" -> AudioManager.AUDIOFOCUS_GAIN
+      "transient" -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+      "transientMayDuck" -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+      "none" -> 0
+      else -> return promise.reject("E_AUDIO_SESSION", "Invalid focus type")
+    }
+    val contentType = when (content) {
+      "music" -> AudioAttributes.CONTENT_TYPE_MUSIC
+      "speech" -> AudioAttributes.CONTENT_TYPE_SPEECH
+      "sonification" -> AudioAttributes.CONTENT_TYPE_SONIFICATION
+      else -> return promise.reject("E_AUDIO_SESSION", "Invalid content type")
+    }
+    if (lifecycle !in listOf("manual", "automatic") || usage !in listOf("media", "game") || ducking !in listOf("pause", "system")) {
+      return promise.reject("E_AUDIO_SESSION", "Invalid playback policy")
+    }
+    reactApplicationContext.runOnUiQueueThread {
+      if (nativeIsDeviceRunning()) {
+        promise.reject("E_AUDIO_SESSION", "Deactivate before changing playback policy")
+        return@runOnUiQueueThread
+      }
+      abandonAudioFocus()
+      manualLifecycle = lifecycle == "manual"
+      focusGain = gain
+      focusUsage = if (usage == "game") AudioAttributes.USAGE_GAME else AudioAttributes.USAGE_MEDIA
+      focusContent = contentType
+      pauseWhenDucked = ducking == "pause"
+      promise.resolve(null)
+    }
   }
 
   @ReactMethod
   fun disableAudioSessionManagement() {
-    // iOS-only API. Android keeps its existing audio focus behavior.
+    reactApplicationContext.runOnUiQueueThread {
+      abandonAudioFocus()
+      focusGain = 0
+      manualLifecycle = true
+    }
   }
 
   @ReactMethod
@@ -305,12 +346,15 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   private fun requestAudioFocus() {
+    if (focusRequested) abandonAudioFocus()
+    focusRequested = true
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+      val focusRequest = AudioFocusRequest.Builder(focusGain)
+        .setWillPauseWhenDucked(pauseWhenDucked)
         .setAudioAttributes(
           AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .setUsage(focusUsage)
+            .setContentType(focusContent)
             .build()
         )
         .setOnAudioFocusChangeListener(audioFocusChangeListener)
@@ -323,7 +367,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
       val result = audioManager.requestAudioFocus(
         audioFocusChangeListener,
         AudioManager.STREAM_MUSIC,
-        AudioManager.AUDIOFOCUS_GAIN
+        focusGain
       )
       hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
@@ -331,6 +375,8 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   private fun abandonAudioFocus() {
+    if (!focusRequested) return
+    focusRequested = false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
     } else {
@@ -342,16 +388,16 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   override fun onHostResume() {
     hostPaused = false
-    resumePlayback()
+    if (!manualLifecycle) resumePlayback()
   }
 
   private fun resumePlayback() {
-    if (!playbackRequested || hostPaused || !sessionEnabled) return
-    if (!hasAudioFocus) {
+    if (!playbackRequested || (!manualLifecycle && hostPaused) || !sessionEnabled) return
+    if (focusGain != 0 && !hasAudioFocus) {
       Log.d(TAG, "Host resumed without audio focus, re-requesting")
       requestAudioFocus()
     }
-    if (hasAudioFocus && !nativeIsDeviceRunning()) {
+    if ((focusGain == 0 || hasAudioFocus) && !nativeIsDeviceRunning()) {
       Log.d(TAG, "Device not running, restarting")
       nativeStartDevice()
       Log.d(TAG, "Device running after start: ${nativeIsDeviceRunning()}")
@@ -359,12 +405,15 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   override fun onHostPause() {
-    nativeStopDevice()
     hostPaused = true
+    if (manualLifecycle) return
+    nativeStopDevice()
     abandonAudioFocus()
   }
 
   override fun onHostDestroy() {
+    sessionEnabled = false
+    nativeStopDevice()
     stopEventPolling()
     abandonAudioFocus()
     try {
@@ -443,8 +492,6 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   init {
     System.loadLibrary("react-native-elementary")
-    // Create the runtime for preloads, but don't claim focus or start audio
-    // until the first graph or an explicit activation.
     nativeStartAudioEngine()
 
     val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
