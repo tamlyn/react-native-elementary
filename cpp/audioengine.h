@@ -2,10 +2,13 @@
 #define AUDIOENGINE_H
 
 #include "../cpp/vendor/elementary/runtime/elem/Runtime.h"
+#include "../ios/FixedBlockRenderer.h"
 #include "AudioResourceLoader.h"
 #include "PCMReadbackStore.h"
 #include "SineBank.h"
 #include "miniaudio.h"
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <unordered_set>
@@ -13,22 +16,23 @@
 namespace elementary {
     struct DeviceProxy {
         elem::Runtime<float> runtime;
+        FixedBlockRenderer fixedBlockRenderer;
         std::vector<float> scratchData;
         std::atomic<bool> muted{false};
 
-        // Guards concurrent access to runtime between the audio callback
-        // (process) and the JS thread (applyInstructions). The audio callback
-        // uses try_lock to avoid blocking — outputs silence on contention.
+        // Serialises control-thread access to runtime (applyInstructions,
+        // shared resources). Elementary runs control calls alongside process()
+        // by design, so the audio callback never takes it: skipping a block on
+        // contention is an audible pop. runtime lives as long as the device.
         std::mutex runtimeMutex;
 
         DeviceProxy(double sampleRate, size_t blockSize)
             : runtime(sampleRate, blockSize), scratchData(2 * blockSize) {
             registerSineBank(runtime);
+            fixedBlockRenderer.configure(2, blockSize);
         }
 
-        /// Thread-safe wrapper: holds runtimeMutex while applying instructions.
-        /// The audio callback uses try_lock, so it outputs silence during this call
-        /// rather than accessing the runtime concurrently.
+        /// Serialises control threads; the audio callback keeps rendering.
         int applyInstructions(elem::js::Array const& batch) {
             std::lock_guard<std::mutex> lock(runtimeMutex);
             return runtime.applyInstructions(batch);
@@ -40,43 +44,44 @@ namespace elementary {
                 return;
             }
 
-            // Try to acquire the lock without blocking. If applyInstructions
-            // is in progress, output silence for this block instead of risking
-            // heap corruption from concurrent graph mutation + traversal.
-            std::unique_lock<std::mutex> lock(runtimeMutex, std::try_to_lock);
-            if (!lock.owns_lock()) {
-                std::memset(outputData, 0, numChannels * numFrames * sizeof(float));
-                return;
-            }
-
             // Clamp to max supported channels (stereo) to prevent out-of-bounds
-            // access if the device reports more channels than we can handle
+            // access if the device reports more channels than we can handle.
             static constexpr size_t kMaxChannels = 2;
-            size_t processChannels = std::min(numChannels, kMaxChannels);
+            const size_t processChannels = std::min(numChannels, kMaxChannels);
+            const size_t maxChunk = std::max<size_t>(1, fixedBlockRenderer.blockSize());
 
-            if (scratchData.size() < (processChannels * numFrames))
-                scratchData.resize(processChannels * numFrames);
+            // Chunk through preallocated scratch so the audio callback never
+            // allocates and runtime.process() always receives its exact fixed
+            // block size (preventing buffer overruns and feedback-tap glitches).
+            size_t offset = 0;
+            while (offset < numFrames) {
+                const size_t chunk = std::min(numFrames - offset, maxChunk);
+                auto* deinterleaved = scratchData.data();
+                std::array<float*, 2> ptrs {deinterleaved, deinterleaved + chunk};
 
-            auto* deinterleaved = scratchData.data();
-            std::array<float*, 2> ptrs {deinterleaved, deinterleaved + numFrames};
+                fixedBlockRenderer.render(
+                    ptrs.data(),
+                    processChannels,
+                    chunk,
+                    [&](float** blockOutput, std::size_t blockChannels, std::size_t blockSize) {
+                        runtime.process(
+                            nullptr,
+                            0,
+                            blockOutput,
+                            blockChannels,
+                            blockSize,
+                            nullptr
+                        );
+                    }
+                );
 
-            runtime.process(
-                nullptr,
-                0,
-                ptrs.data(),
-                processChannels,
-                numFrames,
-                nullptr
-            );
-
-            for (size_t i = 0; i < numChannels; ++i) {
-                for (size_t j = 0; j < numFrames; ++j) {
-                    if (i < processChannels) {
-                        outputData[i + numChannels * j] = deinterleaved[i * numFrames + j];
-                    } else {
-                        outputData[i + numChannels * j] = 0.0f;
+                for (size_t i = 0; i < numChannels; ++i) {
+                    for (size_t j = 0; j < chunk; ++j) {
+                        outputData[i + numChannels * (offset + j)] =
+                            i < processChannels ? deinterleaved[i * chunk + j] : 0.0f;
                     }
                 }
+                offset += chunk;
             }
         }
     };

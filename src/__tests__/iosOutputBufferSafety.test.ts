@@ -55,9 +55,25 @@ describe('iOS render buffer safety', () => {
     }
   });
 
+  it('renders without taking the control mutex on either platform', () => {
+    const render = source.slice(
+      source.indexOf('initWithRenderBlock:'),
+      source.indexOf('[self.audioEngine attachNode:sourceNode]')
+    );
+    expect(render).toContain('_renderRuntime.withCurrent(');
+    expect(render).not.toMatch(/_runtimeMutex|try_to_lock|self\.runtime/);
+    const android = fs.readFileSync(
+      path.resolve(__dirname, '../../cpp/audioengine.h'),
+      'utf8'
+    );
+    const process = android.slice(android.indexOf('void process('));
+    expect(process).toContain('fixedBlockRenderer.render(');
+    expect(process).not.toMatch(/runtimeMutex|try_to_lock|scratchData.resize/);
+  });
+
   it('keeps the graph and sample bank across route changes', () => {
     expect(source).toMatch(
-      /Runtime fixed block size[\s\S]*?lock\(_runtimeMutex\);[\s\S]*?self\.runtime =/
+      /Runtime fixed block size[\s\S]*?lock\(_runtimeMutex\);[\s\S]*?registerSineBank\(\*runtime\);\s*\[self replaceRuntimeLocked:runtime/
     );
     expect(source).toMatch(
       /dispatch_source_set_event_handler[\s\S]*?pollRuntimeEvents\(strongSelf->_runtimeMutex,[\s\S]*?return strongSelf\.runtime;/
@@ -72,9 +88,12 @@ describe('iOS render buffer safety', () => {
     );
     const initializer = source.slice(initializerStart, initializerEnd);
     const initialRuntime = initializer.indexOf(
-      'self.runtime = std::make_shared'
+      '[self replaceRuntimeLocked:runtime'
     );
     const initialEngineStart = initializer.indexOf('startAndReturnError');
+    expect(source).toMatch(
+      /_renderRuntime\.retire\(\);\s*_fixedBlockRenderer\.configure\(channels, blockSize\);\s*self\.runtime = runtime;\s*_renderRuntime\.publish\(runtime\.get\(\)\);/
+    );
     expect(initialRuntime).toBeGreaterThanOrEqual(0);
     expect(initialEngineStart).toBeGreaterThanOrEqual(0);
     expect(initialRuntime).toBeLessThan(initialEngineStart);
