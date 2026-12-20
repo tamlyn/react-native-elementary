@@ -1,0 +1,17 @@
+diff --git a/runtime/elem/builtins/filters/SVF.h b/runtime/elem/builtins/filters/SVF.h
+index 1f4c3de..a8c7c2d 100644
+--- a/runtime/elem/builtins/filters/SVF.h
++++ b/runtime/elem/builtins/filters/SVF.h
+@@ -97,6 +97,10 @@ namespace elem
+                 auto xn = inputData[2][i];
+
+-                // Update coeffs at audio rate
+-                updateCoeffs(fc, q);
++                // Most Android drum filters have constant controls. Avoid a tan
++                // and two divides per sample, but still follow audio-rate changes.
++#if defined(__ANDROID__)
++                if (i == 0 || fc != inputData[0][i - 1] || q != inputData[1][i - 1])
++#endif
++                    updateCoeffs(fc, q);
+
+                 // Tick the filter

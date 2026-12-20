@@ -4,6 +4,7 @@
 #include "../cpp/vendor/elementary/runtime/elem/Runtime.h"
 #include "AudioResourceLoader.h"
 #include "PCMReadbackStore.h"
+#include "SineBank.h"
 #include "miniaudio.h"
 #include <atomic>
 #include <mutex>
@@ -21,7 +22,9 @@ namespace elementary {
         std::mutex runtimeMutex;
 
         DeviceProxy(double sampleRate, size_t blockSize)
-            : runtime(sampleRate, blockSize), scratchData(2 * blockSize) {}
+            : runtime(sampleRate, blockSize), scratchData(2 * blockSize) {
+            registerSineBank(runtime);
+        }
 
         /// Thread-safe wrapper: holds runtimeMutex while applying instructions.
         /// The audio callback uses try_lock, so it outputs silence during this call
