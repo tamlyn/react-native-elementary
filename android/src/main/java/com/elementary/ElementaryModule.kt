@@ -362,12 +362,13 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun setProperty(nodeHash: Double, key: String, value: Double) {
+    // No graph exists yet. Don't lock in default settings for a missing node.
+    if (!engineReady) return
     // Native integrations apply renderer instruction batches via Runtime::applyInstructions:
     // https://www.elementary.audio/docs/guides/Native_Integrations#applyinstructions
     // The SET_PROPERTY opcode (3) comes from Elementary's Runtime.h.
     val instruction = "[3,${nodeHash.toLong()},${org.json.JSONObject.quote(key)},$value]"
     val batch = "[$instruction]"
-    ensureEngine()
     nativeApplyInstructions(batch)
   }
 

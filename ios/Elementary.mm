@@ -775,10 +775,10 @@ RCT_EXPORT_METHOD(setProperty:(double)nodeHash key:(NSString *)key value:(double
     return;
   }
 
-  // Cold path: engine not yet initialized. Dispatch to main thread to
-  // avoid AURemoteIO::Cleanup RPC timeout when accessing AVAudioEngine.
+  // Preserve ordering with an already queued first render, but never create
+  // the engine just to update a node that doesn't exist yet.
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (![self initializeAudioEngineIfNeeded]) return;
+    if (!self.audioEngineInitialized) return;
 
     // Native integrations apply renderer instruction batches via Runtime::applyInstructions:
     // https://www.elementary.audio/docs/guides/Native_Integrations#applyinstructions

@@ -94,7 +94,11 @@ chooses a fixed DSP block from the initial I/O duration. The iOS hardware reques
 `await getEngineInfo()` reports `sampleRate`, `blockSize`, `preferredBufferFrames`
 (iOS only), `runtimeReady`, `engineRunning`, `outputSampleRate` and
 `outputBufferFrames` (the backend period on Android). Zero means unknown or
-not applicable. Inspecting the engine does not start it.
+not applicable. Inspecting the engine does not start it. `getSampleRate()`
+returns the configured DSP rate even before startup. The legacy native
+`getAudioInfo()` reports zero channels and rate until the runtime exists.
+`setProperty()` updates existing nodes only. Calling it before the first graph
+does not create an engine or prevent a later `configureEngine()` call.
 
 ## Audio session
 
