@@ -88,7 +88,9 @@ namespace elementary {
 
     class AudioEngine {
         public:
-            AudioEngine();
+            explicit AudioEngine(uint32_t sampleRate = kEngineSampleRate, size_t blockSize = 1024);
+            int outputSampleRate() const { return deviceInitialized ? device.playback.internalSampleRate : 0; }
+            int outputBufferFrames() const { return deviceInitialized ? device.playback.internalPeriodSizeInFrames : 0; }
             ~AudioEngine();
 
             elem::Runtime<float>& getRuntime();
@@ -105,7 +107,7 @@ namespace elementary {
             bool unloadAudioResource(const std::string& key);
 
         private:
-            void initializeDevice();
+            void initializeDevice(uint32_t sampleRate, size_t blockSize);
             static void audioCallback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
 
             std::unique_ptr<DeviceProxy> proxy;

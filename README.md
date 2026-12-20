@@ -71,6 +71,31 @@ const MyComponent = () => {
 The absolute frequency must be below half the engine rate. An invalid partial
 rejects the entire bank instead of silently dropping frequencies.
 
+## Engine settings
+
+Optional: configure before activation, rendering or loading any resources. Once
+the engine is initialized, changes reject with `E_ENGINE_STARTED`.
+
+```tsx
+import { configureEngine, getEngineInfo } from 'react-native-elementary';
+
+await configureEngine({
+  sampleRate: 48000,
+  blockSize: 256,
+  iosPreferredBufferFrames: 128,
+});
+```
+
+The engine supports 44100 (default) and 48000 Hz. Buffer sizes are integers
+from 32 to 4096 frames. Without `blockSize`, Android uses 1024 frames and iOS
+chooses a fixed DSP block from the initial I/O duration. The iOS hardware request
+(default 512 frames) is a preference, independent of the DSP block size.
+
+`await getEngineInfo()` reports `sampleRate`, `blockSize`, `preferredBufferFrames`
+(iOS only), `runtimeReady`, `engineRunning`, `outputSampleRate` and
+`outputBufferFrames` (the backend period on Android). Zero means unknown or
+not applicable. Inspecting the engine does not start it.
+
 ## Audio session
 
 For simple playback apps, no setup is required. `react-native-elementary` lazily
@@ -125,7 +150,7 @@ host pause/resume and only resumes iOS interruptions when iOS recommends it.
 ## Reading audio files
 
 The native decoder supports **WAV, MP3 and FLAC** on iOS and Android. Use
-`loadAudioResource` for VFS playback. The engine runs at 44.1 kHz on both platforms.
+`loadAudioResource` for VFS playback. The engine defaults to 44.1 kHz on both platforms.
 `getSampleRate()` reports that rate, not the hardware rate. Playback loads convert
 samples to the engine rate and average all input channels for `el.sample`. For the
 original rate and separate channels, use PCM readback.

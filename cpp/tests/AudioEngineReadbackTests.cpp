@@ -22,6 +22,17 @@ int main(int argc, char** argv) {
     engine.stopDevice();
     assert(!engine.isDeviceRunning());
     const std::string fixture = argv[1];
+    assert(engine.getSampleRate() == 44100);
+    assert(engine.getProxy().fixedBlockRenderer.blockSize() == 1024);
+    elementary::AudioEngine custom(48000, 256);
+    assert(!custom.isDeviceRunning());
+    assert(custom.getSampleRate() == 48000);
+    assert(custom.getProxy().fixedBlockRenderer.blockSize() == 256);
+    assert(custom.loadAudioResource("custom", fixture).info.sampleRate == 48000);
+    custom.startDevice();
+    assert(custom.isDeviceRunning());
+    custom.stopDevice();
+    assert(!custom.isDeviceRunning());
     assert(engine.loadAudioResource("playback", fixture).success);
     assert(playbackKeys(engine) == std::set<std::string>{"playback"});
 

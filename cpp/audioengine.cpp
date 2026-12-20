@@ -4,8 +4,9 @@
 #include "miniaudio.h"
 
 namespace elementary {
-    AudioEngine::AudioEngine() : deviceConfig(ma_device_config_init(ma_device_type_playback)), deviceInitialized(false) {
-        initializeDevice();
+    AudioEngine::AudioEngine(uint32_t sampleRate, size_t blockSize)
+        : deviceConfig(ma_device_config_init(ma_device_type_playback)), deviceInitialized(false) {
+        initializeDevice(sampleRate, blockSize);
     }
 
     AudioEngine::~AudioEngine() {
@@ -23,7 +24,7 @@ namespace elementary {
     }
 
     int AudioEngine::getSampleRate() {
-        return device.sampleRate;
+        return deviceConfig.sampleRate;
     }
 
     int AudioEngine::getNumChannels() {
@@ -63,14 +64,14 @@ namespace elementary {
 
     AudioLoadResult AudioEngine::loadAudioResource(const std::string& key, const std::string& filePath, bool readback) {
         // Sampler imports use source-frame coordinates, not playback frames.
-        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath, readback, readback ? 0 : kEngineSampleRate);
+        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath, readback, readback ? 0 : deviceConfig.sampleRate);
 
         if (!result.success) {
             return result;
         }
 
         // Readback-only imports stay in pcmReadback and must never register
-        // un-resampled source-rate PCM into the 44.1 kHz live runtime.
+        // un-resampled source-rate PCM into the live runtime.
         if (readback) {
             AudioLoadResult metadata{};
             metadata.success = true;
@@ -126,13 +127,13 @@ namespace elementary {
         return found || removedReadback;
     }
 
-    void AudioEngine::initializeDevice() {
-        proxy = std::make_unique<DeviceProxy>(static_cast<double>(kEngineSampleRate), 1024);
+    void AudioEngine::initializeDevice(uint32_t sampleRate, size_t blockSize) {
+        proxy = std::make_unique<DeviceProxy>(static_cast<double>(sampleRate), blockSize);
         
         deviceConfig.playback.pDeviceID = nullptr;
         deviceConfig.playback.format = ma_format_f32;
         deviceConfig.playback.channels = 2;
-        deviceConfig.sampleRate = kEngineSampleRate;
+        deviceConfig.sampleRate = sampleRate;
         deviceConfig.dataCallback = audioCallback;
         deviceConfig.pUserData = proxy.get();
 

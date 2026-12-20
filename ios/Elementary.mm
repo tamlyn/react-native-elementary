@@ -55,6 +55,8 @@ RCT_EXPORT_MODULE();
   if (self) {
     _sharedInstance = self;
     self.loadedResources = [[NSMutableSet alloc] init];
+    self.engineSampleRate = elementary::kEngineSampleRate;
+    self.preferredBufferFrames = 512;
     self.shouldManageAudioSession = YES;
     self.audioSessionActive = NO;
     self.desiredAudioSessionCategory = AVAudioSessionCategoryPlayback;
@@ -154,7 +156,7 @@ RCT_EXPORT_MODULE();
   // hardware rate would change their pitch, and a route change would need a new
   // runtime without the loaded samples or graph.
   const int numOutputChannels = 2;
-  AVAudioFormat *engineFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:elementary::kEngineSampleRate
+  AVAudioFormat *engineFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:self.engineSampleRate
                                                                                channels:numOutputChannels];
 
   // Captured owners release pointer storage when the source node is released.
@@ -211,7 +213,8 @@ RCT_EXPORT_MODULE();
   [self.audioEngine attachNode:sourceNode];
   [self.audioEngine connect:sourceNode to:mixerNode format:engineFormat];
 
-  int bufferSize = [self computeBufferSizeFromSession];
+  int bufferSize = self.requestedBlockSize ? (int)self.requestedBlockSize : [self computeBufferSizeFromSession];
+  self.activeBlockSize = bufferSize;
   NSLog(@"[Elementary] Runtime fixed block size: %d frames", bufferSize);
   {
     std::lock_guard<std::mutex> lock(_runtimeMutex);
@@ -403,15 +406,9 @@ RCT_EXPORT_MODULE();
 
 - (void)requestPreferredBufferDuration {
   AVAudioSession *session = [AVAudioSession sharedInstance];
-  if (!std::isfinite(session.sampleRate) || session.sampleRate <= 0) return;
-
-  // Compute the preferred buffer duration from the actual session sample rate
-  // (after category is set) so the requested buffer equals the intended
-  // 512 frames regardless of device sample rate. Guard against 0 before activation.
-  double sessionRate = (std::isfinite(session.sampleRate) && session.sampleRate > 0)
-    ? session.sampleRate
-    : static_cast<double>(elementary::kEngineSampleRate);
-  double preferredBufferDuration = 512.0 / sessionRate;
+  const double sessionRate = session.sampleRate;
+  if (!std::isfinite(sessionRate) || sessionRate <= 0) return;
+  double preferredBufferDuration = self.preferredBufferFrames / sessionRate;
   NSError *bufferError = nil;
   if (![session setPreferredIOBufferDuration:preferredBufferDuration error:&bufferError]) {
     NSLog(@"[Elementary] Using current buffer duration: %@", bufferError.localizedDescription);
@@ -527,7 +524,7 @@ RCT_EXPORT_MODULE();
 
 - (int)computeBufferSizeFromSession {
   AVAudioSession *session = [AVAudioSession sharedInstance];
-  double frames = elementary::kEngineSampleRate * session.IOBufferDuration;
+  double frames = self.engineSampleRate * session.IOBufferDuration;
   return std::isfinite(frames) && frames >= 1 && frames <= 4096 ? (int)std::round(frames) : 512;
 }
 
@@ -652,6 +649,52 @@ RCT_EXPORT_METHOD(disableAudioSessionManagement)
   });
 }
 
+#ifdef RCT_NEW_ARCH_ENABLED
+- (void)configureEngine:(double)sampleRate blockSize:(double)blockSize preferredBufferFrames:(double)preferredBufferFrames
+                resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+#else
+RCT_EXPORT_METHOD(configureEngine:(double)sampleRate blockSize:(double)blockSize preferredBufferFrames:(double)preferredBufferFrames
+                  resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+#endif
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.audioEngineInitialized || self.audioSessionActive) {
+      reject(@"E_ENGINE_STARTED", @"Configure before first use", nil);
+      return;
+    }
+    auto validFrames = [](double n) { return n >= 32 && n <= 4096 && std::floor(n) == n; };
+    if ((sampleRate != 44100 && sampleRate != 48000) || (blockSize && !validFrames(blockSize)) || !validFrames(preferredBufferFrames)) {
+      reject(@"E_ENGINE_CONFIG", @"Invalid engine settings", nil);
+      return;
+    }
+    self.engineSampleRate = (NSUInteger)sampleRate;
+    self.requestedBlockSize = (NSUInteger)blockSize;
+    self.preferredBufferFrames = (NSUInteger)preferredBufferFrames;
+    resolve(nil);
+  });
+}
+
+#ifdef RCT_NEW_ARCH_ENABLED
+- (void)getEngineInfo:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+#else
+RCT_EXPORT_METHOD(getEngineInfo:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+#endif
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    double rate = self.audioEngineInitialized ? session.sampleRate : 0;
+    if (!std::isfinite(rate) || rate < 0) rate = 0;
+    double frames = rate * session.IOBufferDuration;
+    resolve(@{@"sampleRate": @(self.engineSampleRate),
+              @"blockSize": @(self.audioEngineInitialized ? self.activeBlockSize : self.requestedBlockSize),
+              @"preferredBufferFrames": @(self.preferredBufferFrames),
+              @"outputSampleRate": @(rate),
+              @"outputBufferFrames": @(std::isfinite(frames) ? std::round(frames) : 0),
+              @"runtimeReady": @(self.audioEngineInitialized),
+              @"engineRunning": @(self.audioEngine.isRunning)});
+  });
+}
+
 #pragma mark - Diagnostics
 
 RCT_EXPORT_METHOD(getAudioInfo:(RCTPromiseResolveBlock)resolve
@@ -672,7 +715,7 @@ RCT_EXPORT_METHOD(getAudioInfo:(RCTPromiseResolveBlock)resolve
     }
     resolve(@{
       @"channels": @(format.channelCount),
-      @"sampleRate": @(elementary::kEngineSampleRate),
+      @"sampleRate": @(self.engineSampleRate),
       @"outputSampleRate": @(format.sampleRate),
       @"engineRunning": @(self.audioEngine.isRunning),
       @"runtimeReady": @(runtimeReady),
@@ -764,10 +807,7 @@ RCT_EXPORT_METHOD(getSampleRate:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  [self dispatchMainWithEngineInit:^{
-    // Report the DSP runtime's fixed sample rate, not the hardware output route's.
-    resolve(@(elementary::kEngineSampleRate));
-  } reject:reject];
+  dispatch_async(dispatch_get_main_queue(), ^{ resolve(@(self.engineSampleRate)); });
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED
@@ -835,7 +875,7 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
       std::string keyStr = [key UTF8String];
       std::string filePathStr = [filePath UTF8String];
 
-      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr, false, elementary::kEngineSampleRate);
+      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr, false, (uint32_t)self.engineSampleRate);
 
       if (!result.success) {
         reject(@"E_LOAD_FAILED", [NSString stringWithUTF8String:result.error.c_str()], nil);

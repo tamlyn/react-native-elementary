@@ -10,7 +10,23 @@ export type AudioResourceInfo = {
   durationMs: number;
 };
 
+export type EngineInfo = {
+  sampleRate: number;
+  blockSize: number;
+  preferredBufferFrames: number;
+  outputSampleRate: number;
+  outputBufferFrames: number;
+  engineRunning: boolean;
+  runtimeReady: boolean;
+};
+
 export interface Spec extends TurboModule {
+  configureEngine(
+    sampleRate: number,
+    blockSize: number,
+    preferredBufferFrames: number
+  ): Promise<void>;
+  getEngineInfo(): Promise<EngineInfo>;
   getSampleRate(): Promise<number>;
   applyInstructions(message: string): void;
 
