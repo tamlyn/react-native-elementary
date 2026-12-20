@@ -284,20 +284,21 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun loadAudioResource(key: String, filePath: String, promise: Promise) {
-    loadResource(key, filePath, false, promise)
+  fun loadAudioResource(key: String, filePath: String, channel: Double, promise: Promise) {
+    if (channel < -1 || channel != channel.toInt().toDouble()) return promise.reject("E_LOAD_FAILED", "Invalid channel")
+    loadResource(key, filePath, false, channel.toInt(), promise)
   }
 
   @ReactMethod
   fun loadAudioResourceForReadback(key: String, filePath: String, promise: Promise) {
-    loadResource(key, filePath, true, promise)
+    loadResource(key, filePath, true, -1, promise)
   }
 
-  private fun loadResource(key: String, filePath: String, readback: Boolean, promise: Promise) {
+  private fun loadResource(key: String, filePath: String, readback: Boolean, channel: Int, promise: Promise) {
     ensureEngine()
     Thread {
       try {
-        val result = nativeLoadAudioResource(key, filePath, readback)
+        val result = nativeLoadAudioResource(key, filePath, readback, channel)
         if (result == null) {
           promise.reject("E_NATIVE_ERROR", "Native audio engine not initialized")
           return@Thread
@@ -571,7 +572,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   external fun nativeOutputFrames(): Int
   external fun nativeStopDevice()
   external fun nativeStartDevice()
-  external fun nativeLoadAudioResource(key: String, filePath: String, readback: Boolean): AudioResourceInfo?
+  external fun nativeLoadAudioResource(key: String, filePath: String, readback: Boolean, channel: Int): AudioResourceInfo?
   external fun nativeReadAudioResourcePCM(key: String, start: Double, count: Double): FloatArray?
   external fun nativeUnloadAudioResource(key: String): Boolean
   external fun nativeProcessQueuedEvents(): String

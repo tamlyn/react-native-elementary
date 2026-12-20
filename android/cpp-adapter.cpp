@@ -85,7 +85,7 @@ Java_com_elementary_ElementaryModule_nativeStartDevice(JNIEnv *env, jclass type)
 
 extern "C"
 JNIEXPORT jobject JNICALL
-Java_com_elementary_ElementaryModule_nativeLoadAudioResource(JNIEnv *env, jclass type, jstring key, jstring filePath, jboolean readback) {
+Java_com_elementary_ElementaryModule_nativeLoadAudioResource(JNIEnv *env, jclass type, jstring key, jstring filePath, jboolean readback, jint channel) {
     if (!audioEngine) {
         return nullptr;
     }
@@ -106,7 +106,7 @@ Java_com_elementary_ElementaryModule_nativeLoadAudioResource(JNIEnv *env, jclass
     env->ReleaseStringUTFChars(filePath, filePathCStr);
 
     // Load the audio resource
-    elementary::AudioLoadResult result = audioEngine->loadAudioResource(keyStr, filePathStr, readback);
+    elementary::AudioLoadResult result = audioEngine->loadAudioResource(keyStr, filePathStr, readback, channel);
 
     // Find the AudioResourceInfo class
     jclass infoClass = env->FindClass("com/elementary/AudioResourceInfo");

@@ -102,7 +102,7 @@ namespace elementary {
             void startDevice();
 
             // VFS / Audio Resource methods
-            AudioLoadResult loadAudioResource(const std::string& key, const std::string& filePath, bool readback = false);
+            AudioLoadResult loadAudioResource(const std::string& key, const std::string& filePath, bool readback = false, int channel = -1);
             PCMReadbackStore pcmReadback;
             bool unloadAudioResource(const std::string& key);
 

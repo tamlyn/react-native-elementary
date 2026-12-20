@@ -110,6 +110,24 @@ describe('react-native-elementary', () => {
       expect(result).toEqual(info);
     });
 
+    it('selects a channel per resource and defaults to a mixdown', async () => {
+      const { loadAudioResource } = require('../index');
+      await loadAudioResource('left', 'pair.wav', { channel: 0 });
+      await loadAudioResource('right', 'pair.wav', { channel: 1 });
+      await loadAudioResource('mix', 'pair.wav');
+      expect(mockElementary.loadAudioResource.mock.calls).toEqual([
+        ['left', 'pair.wav', 0],
+        ['right', 'pair.wav', 1],
+        ['mix', 'pair.wav', -1],
+      ]);
+      for (const channel of [-1, 1.5, NaN, Infinity]) {
+        await expect(
+          loadAudioResource('bad', 'pair.wav', { channel })
+        ).rejects.toThrow(RangeError);
+      }
+      expect(mockElementary.loadAudioResource).toHaveBeenCalledTimes(3);
+    });
+
     it('rejects on engine init failure', async () => {
       mockElementary.loadAudioResource.mockRejectedValueOnce(
         new Error('Failed to initialize audio engine')

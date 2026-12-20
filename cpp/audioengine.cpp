@@ -62,9 +62,9 @@ namespace elementary {
         }
     }
 
-    AudioLoadResult AudioEngine::loadAudioResource(const std::string& key, const std::string& filePath, bool readback) {
+    AudioLoadResult AudioEngine::loadAudioResource(const std::string& key, const std::string& filePath, bool readback, int channel) {
         // Sampler imports use source-frame coordinates, not playback frames.
-        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath, readback, readback ? 0 : deviceConfig.sampleRate);
+        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath, readback, readback ? 0 : deviceConfig.sampleRate, channel);
 
         if (!result.success) {
             return result;

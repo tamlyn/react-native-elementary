@@ -25,7 +25,7 @@ namespace elementary {
         return resource;
     }
 
-    AudioLoadResult AudioResourceLoader::loadFile(const std::string& key, const std::string& filePath, bool boundedReadback, uint32_t targetSampleRate) {
+    AudioLoadResult AudioResourceLoader::loadFile(const std::string& key, const std::string& filePath, bool boundedReadback, uint32_t targetSampleRate, int selectedChannel) {
         AudioLoadResult result{};
         result.success = false;
         result.info.key = key;
@@ -47,7 +47,14 @@ namespace elementary {
             return result;
         }
 
-        uint32_t channels = decoder.outputChannels;
+        const uint32_t sourceChannels = decoder.outputChannels;
+        if (selectedChannel < -1 || (selectedChannel >= 0 &&
+            (boundedReadback || static_cast<uint32_t>(selectedChannel) >= sourceChannels))) {
+            result.error = "Invalid playback channel for this file";
+            ma_decoder_uninit(&decoder);
+            return result;
+        }
+        uint32_t channels = sourceChannels;
         uint32_t sampleRate = decoder.outputSampleRate;
 
         // Enforce import limits before allocating decoded PCM (compressed files
@@ -87,10 +94,12 @@ namespace elementary {
         interleavedData.resize(framesRead * channels);
 
         // Deinterleave into separate channel data
+        if (selectedChannel >= 0) channels = 1;
         result.data.resize(framesRead * channels);
         for (uint32_t ch = 0; ch < channels; ++ch) {
+            const auto source = selectedChannel >= 0 ? static_cast<uint32_t>(selectedChannel) : ch;
             for (ma_uint64 frame = 0; frame < framesRead; ++frame) {
-                result.data[ch * framesRead + frame] = interleavedData[frame * channels + ch];
+                result.data[ch * framesRead + frame] = interleavedData[frame * sourceChannels + source];
             }
         }
 

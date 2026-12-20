@@ -53,9 +53,10 @@ namespace elementary {
          * @param boundedReadback - Enforce the sampler import limits
          * @param targetSampleRate - Convert to this rate; 0 keeps the file's own.
          *   Pass the runtime's rate for anything el.sample will play.
+         * @param selectedChannel - Zero-based playback channel; -1 retains all channels.
          * @return AudioLoadResult containing the audio data and metadata, or error info
          */
-        static AudioLoadResult loadFile(const std::string& key, const std::string& filePath, bool boundedReadback = false, uint32_t targetSampleRate = 0);
+        static AudioLoadResult loadFile(const std::string& key, const std::string& filePath, bool boundedReadback = false, uint32_t targetSampleRate = 0, int selectedChannel = -1);
     };
 
 } // namespace elementary

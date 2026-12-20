@@ -156,8 +156,16 @@ host pause/resume and only resumes iOS interruptions when iOS recommends it.
 The native decoder supports **WAV, MP3 and FLAC** on iOS and Android. Use
 `loadAudioResource` for VFS playback. The engine defaults to 44.1 kHz on both platforms.
 `getSampleRate()` reports that rate, not the hardware rate. Playback loads convert
-samples to the engine rate and average all input channels for `el.sample`. For the
-original rate and separate channels, use PCM readback.
+samples to the engine rate and average all input channels for `el.sample` by
+default (`channel: 'mixdown'`). To play the sides of a stereo file separately:
+
+```tsx
+await loadAudioResource('left', path, { channel: 0 });
+await loadAudioResource('right', path, { channel: 1 });
+```
+
+Indices start at zero. A missing channel rejects the load. Selecting a channel
+returns mono metadata. PCM readback always retains the original rate and channels.
 
 Playback accepts 8–192 kHz sources. A load rejects before decoding if its
 estimated PCM and resampling buffers would exceed 128 MiB across all channels.
