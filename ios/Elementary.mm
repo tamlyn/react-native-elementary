@@ -419,7 +419,9 @@ RCT_EXPORT_MODULE();
   if (!self.shouldManageAudioSession) return YES;
   // A delayed route restart or interruption must not undo deactivation.
   if (active && self.sessionExplicitlyInactive) return NO;
-  if (self.audioSessionActive == active) {
+  // A failed deactivation or a handoff to another session owner leaves the
+  // actual state unknown. Always send explicit deactivation requests to iOS.
+  if (active && self.audioSessionActive) {
     return YES;
   }
 
@@ -588,6 +590,7 @@ RCT_EXPORT_METHOD(configureAudioSession:(NSString *)category
     self.desiredAudioSessionCategory = requestedCategory;
     self.desiredAudioSessionMode = requestedMode;
     self.desiredAudioSessionOptions = requestedOptions;
+    if (self.audioSessionActive) [self requestPreferredBufferDuration];
     resolve(nil);
   });
 }

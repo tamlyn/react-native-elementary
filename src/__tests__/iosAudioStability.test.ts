@@ -49,6 +49,20 @@ it('rejects failed changes before replacing the last accepted configuration', ()
     'self.desiredAudioSessionOptions = requestedOptions;'
   );
   expect(configure).not.toContain('setActive:');
+  expect(configure).toContain(
+    'if (self.audioSessionActive) [self requestPreferredBufferDuration]'
+  );
+});
+
+it('never skips deactivation after a failed request or ownership handoff', () => {
+  const transition = source.slice(
+    source.indexOf('- (BOOL)setAudioSessionActiveOnMainThread:'),
+    source.indexOf('- (AVAudioSessionCategory)audioSessionCategoryFromString:')
+  );
+  expect(transition).not.toContain('self.audioSessionActive == active');
+  expect(transition).toMatch(
+    /if \(active && self.audioSessionActive\)[\s\S]*setActive:active error:error/
+  );
 });
 
 it('restarts a stopped engine on reactivation without a cold start', () => {
