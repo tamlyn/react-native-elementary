@@ -331,7 +331,9 @@ RCT_EXPORT_MODULE();
 
     if (type == AVAudioSessionInterruptionTypeEnded) {
       NSUInteger options = [info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
-      if (strongSelf->_recovery.endInterruption(options & AVAudioSessionInterruptionOptionShouldResume)) {
+      const bool resume = !strongSelf.manualLifecycle && (options & AVAudioSessionInterruptionOptionShouldResume);
+      if (!resume) strongSelf.sessionExplicitlyInactive = YES;
+      if (strongSelf->_recovery.endInterruption(resume)) {
         [strongSelf resumeAfterAudioChange];
       }
     } else {
@@ -360,10 +362,11 @@ RCT_EXPORT_MODULE();
     Elementary *strongSelf = weakSelf;
     if (!strongSelf) return;
     strongSelf.audioSessionActive = NO;
+    if (strongSelf.manualLifecycle) strongSelf.sessionExplicitlyInactive = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(200 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
       Elementary *settledSelf = weakSelf;
-      if (settledSelf && settledSelf->_recovery.settle(generation)) {
+      if (settledSelf && settledSelf->_recovery.settle(generation) && !settledSelf.manualLifecycle) {
         [settledSelf resumeAfterAudioChange];
       }
     });
@@ -436,9 +439,10 @@ RCT_EXPORT_MODULE();
 }
 
 - (BOOL)setAudioSessionActiveOnMainThread:(BOOL)active error:(NSError **)error {
-  if (!self.shouldManageAudioSession) return YES;
   // A delayed route restart or interruption must not undo deactivation.
   if (active && self.sessionExplicitlyInactive) return NO;
+  if (active && self.manualActivationPending) return NO;
+  if (!self.shouldManageAudioSession) return YES;
   // A failed deactivation or a handoff to another session owner leaves the
   // actual state unknown. Always send explicit deactivation requests to iOS.
   if (active && self.audioSessionActive) {
@@ -536,9 +540,11 @@ RCT_EXPORT_METHOD(activateAudioSession:(RCTPromiseResolveBlock)resolve
 #endif
 {
   dispatch_async(dispatch_get_main_queue(), ^{
+    self.manualActivationPending = NO;
     self.sessionExplicitlyInactive = NO;
     NSError *error = nil;
     if (![self setAudioSessionActive:YES error:&error]) {
+      self.sessionExplicitlyInactive = YES;
       reject(@"E_AUDIO_SESSION", @"Failed to activate audio session", error);
       return;
     }
@@ -563,10 +569,8 @@ RCT_EXPORT_METHOD(deactivateAudioSession:(RCTPromiseResolveBlock)resolve
 #endif
 {
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.shouldManageAudioSession) {
-      self.sessionExplicitlyInactive = YES;
-      [self.audioEngine pause];
-    }
+    self.sessionExplicitlyInactive = YES;
+    [self.audioEngine pause];
     NSError *error = nil;
     if (![self setAudioSessionActive:NO error:&error]) {
       self.audioSessionActive = NO;
@@ -581,17 +585,32 @@ RCT_EXPORT_METHOD(deactivateAudioSession:(RCTPromiseResolveBlock)resolve
 - (void)configureAudioSession:(NSString *)category
                          mode:(NSString *)mode
                       options:(NSArray *)options
+                    lifecycle:(NSString *)lifecycle
+                        focus:(NSString *)focus
+                        usage:(NSString *)usage
+                      content:(NSString *)content
+                      ducking:(NSString *)ducking
                       resolve:(RCTPromiseResolveBlock)resolve
                        reject:(RCTPromiseRejectBlock)reject
 #else
 RCT_EXPORT_METHOD(configureAudioSession:(NSString *)category
                   mode:(NSString *)mode
                   options:(NSArray *)options
+                  lifecycle:(NSString *)lifecycle
+                  focus:(NSString *)focus
+                  usage:(NSString *)usage
+                  content:(NSString *)content
+                  ducking:(NSString *)ducking
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
   dispatch_async(dispatch_get_main_queue(), ^{
+    BOOL manual = [lifecycle isEqualToString:@"manual"];
+    if (!manual && ![lifecycle isEqualToString:@"automatic"]) {
+      reject(@"E_AUDIO_SESSION", @"Unknown lifecycle", nil);
+      return;
+    }
     AVAudioSessionCategory requestedCategory = [self audioSessionCategoryFromString:category];
     AVAudioSessionMode requestedMode = [self audioSessionModeFromString:mode];
     AVAudioSessionCategoryOptions requestedOptions = 0;
@@ -608,6 +627,9 @@ RCT_EXPORT_METHOD(configureAudioSession:(NSString *)category
     }
     self.shouldManageAudioSession = YES;
     self.hasExplicitSessionConfiguration = YES;
+    self.manualLifecycle = manual;
+    // Changing back to automatic may lift the startup gate, never an explicit stop.
+    self.manualActivationPending = manual && !self.audioSessionActive;
     self.desiredAudioSessionCategory = requestedCategory;
     self.desiredAudioSessionMode = requestedMode;
     self.desiredAudioSessionOptions = requestedOptions;
@@ -624,6 +646,8 @@ RCT_EXPORT_METHOD(disableAudioSessionManagement)
 {
   dispatch_async(dispatch_get_main_queue(), ^{
     self.shouldManageAudioSession = NO;
+    self.manualLifecycle = YES;
+    self.manualActivationPending = !self.audioEngineInitialized;
     self.audioSessionActive = NO;
   });
 }

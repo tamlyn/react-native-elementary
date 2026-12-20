@@ -217,6 +217,27 @@ describe('react-native-elementary', () => {
   });
 
   describe('audio session', () => {
+    const defaults = ['automatic', 'gain', 'media', 'music', 'pause'];
+    it('forwards manual lifecycle and Android focus policy', async () => {
+      const { configureAudioSession } = require('../index');
+      await configureAudioSession({
+        lifecycle: 'manual',
+        androidAudioFocus: 'transientMayDuck',
+        androidUsage: 'game',
+        androidContentType: 'sonification',
+        androidDucking: 'system',
+      });
+      expect(mockElementary.configureAudioSession).toHaveBeenCalledWith(
+        'playback',
+        'default',
+        ['mixWithOthers'],
+        'manual',
+        'transientMayDuck',
+        'game',
+        'sonification',
+        'system'
+      );
+    });
     it('activateAudioSession calls native', async () => {
       mockElementary.activateAudioSession.mockResolvedValueOnce(true);
       const { activateAudioSession } = require('../index');
@@ -237,7 +258,8 @@ describe('react-native-elementary', () => {
       expect(mockElementary.configureAudioSession).toHaveBeenCalledWith(
         'playback',
         'default',
-        ['mixWithOthers']
+        ['mixWithOthers'],
+        ...defaults
       );
     });
 
@@ -258,7 +280,8 @@ describe('react-native-elementary', () => {
       expect(mockElementary.configureAudioSession).toHaveBeenCalledWith(
         'playAndRecord',
         'voiceChat',
-        ['defaultToSpeaker', 'allowBluetoothHFP']
+        ['defaultToSpeaker', 'allowBluetoothHFP'],
+        ...defaults
       );
     });
 
@@ -268,13 +291,15 @@ describe('react-native-elementary', () => {
       expect(mockElementary.configureAudioSession).toHaveBeenLastCalledWith(
         'record',
         'default',
-        []
+        [],
+        ...defaults
       );
       await configureAudioSession({ iosOptions: [] });
       expect(mockElementary.configureAudioSession).toHaveBeenLastCalledWith(
         'playback',
         'default',
-        []
+        [],
+        ...defaults
       );
     });
 
