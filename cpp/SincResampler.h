@@ -9,6 +9,28 @@
 
 namespace elementary {
 
+inline uint64_t convertedFrames(uint64_t frames, uint32_t from, uint32_t to) {
+    return (frames * to + from - 1) / from;
+}
+
+inline size_t sincHalfWidth(uint32_t from, uint32_t to) {
+    return static_cast<size_t>(std::ceil(32.0 / (0.95 * std::min(1.0, double(to) / from))));
+}
+
+// Check before decoding. Account for both source layouts, converted channels,
+// one channel of scratch, and the phase table (including its temporary row).
+inline bool playbackFitsBudget(uint64_t frames, uint32_t channels, uint32_t from, uint32_t to) {
+    constexpr uint64_t budget = 128 * 1024 * 1024 / sizeof(float);
+    if (!channels || !frames || from < 8000 || from > 192000 ||
+        (to != 44100 && to != 48000) || frames > budget / channels) return false;
+    const auto output = convertedFrames(frames, from, to);
+    if (output > budget / channels) return false;
+    if (from == to) return frames * channels * 2 <= budget;
+    const auto phases = std::min<uint64_t>(output, to / std::gcd(from, to));
+    const auto filter = (phases + 2) * 2 * sincHalfWidth(from, to);
+    return 2 * frames * channels + output * channels + output + filter <= budget;
+}
+
 /// Converts one channel of decoded audio from `fromRate` to `toRate`.
 ///
 /// `el.sample` reads one source frame per output frame, so a sample has to be
@@ -26,10 +48,9 @@ inline std::vector<float> resampleChannel(const float* input, std::size_t frames
     const uint64_t down = fromRate / divisor;
 
     constexpr double kPi = 3.14159265358979323846;
-    constexpr double kZeroCrossings = 32.0;
     constexpr double kBeta = 9.0;
     const double cutoff = 0.95 * std::min(1.0, static_cast<double>(up) / static_cast<double>(down));
-    const int64_t half = static_cast<int64_t>(std::ceil(kZeroCrossings / cutoff));
+    const int64_t half = static_cast<int64_t>(sincHalfWidth(fromRate, toRate));
     const std::size_t taps = static_cast<std::size_t>(2 * half);
 
     const auto bessel = [](double x) {
@@ -42,7 +63,7 @@ inline std::vector<float> resampleChannel(const float* input, std::size_t frames
     };
 
     // One FIR per output phase, each normalised to unity gain at DC.
-    const std::size_t outputFrames = static_cast<std::size_t>((static_cast<uint64_t>(frames) * up + down - 1) / down);
+    const std::size_t outputFrames = static_cast<std::size_t>(convertedFrames(frames, fromRate, toRate));
     const std::size_t phases = static_cast<std::size_t>(std::min<uint64_t>(up, outputFrames));
     std::vector<float> table(phases * taps);
     for (std::size_t index = 0; index < phases; ++index) {

@@ -1,4 +1,5 @@
 #include "../AudioResourceLoader.h"
+#include "../SincResampler.h"
 #include "../PCMReadbackStore.h"
 #include "../vendor/elementary/runtime/elem/AudioBufferResource.h"
 #define MINIAUDIO_IMPLEMENTATION
@@ -140,7 +141,14 @@ int main(int argc, char** argv) {
     verifyDecode(fixtures + "/stereo-48k.flac", 2, 48000, 12000, 12000);
     verifyRanges();
 
+    assert(!elementary::playbackFitsBudget(UINT64_MAX, 2, 48000, 44100));
+    assert(!elementary::playbackFitsBudget(8000, 1, 1, 44100));
+    assert(!elementary::playbackFitsBudget(8000 * 300, 4, 8000, 44100));
+    assert(elementary::playbackFitsBudget(8000 * 61, 2, 8000, 44100));
+    assert(elementary::playbackFitsBudget(48000, 2, 48000, 48000));
     const auto limit = temporary + "/limit.wav";
+    writeWav(limit, 1, 4000, 1000);
+    assert(!elementary::AudioResourceLoader::loadFile("bad-rate", limit, false, 44100).success);
     writeWav(limit, 1, 8000, 8000 * 60);
     assert(elementary::AudioResourceLoader::loadFile("limit", limit, true).success);
     const auto tooLong = temporary + "/too-long.wav";

@@ -2,6 +2,7 @@
 #import <TargetConditionals.h>
 
 #include <cmath>
+#include "PlaybackRecovery.h"
 #include "QueuedEventPoller.h"
 #include "../cpp/AudioResourceLoader.h"
 #include "../cpp/vendor/elementary/runtime/elem/AudioBufferResource.h"
@@ -19,7 +20,9 @@ static const unsigned char kSimulatorRoutePrimerWav[17684] = {
 };
 #endif
 
-@implementation Elementary
+@implementation Elementary {
+  PlaybackRecovery _recovery;
+}
 
 // Main-thread dispatch policy:
 //
@@ -313,18 +316,12 @@ RCT_EXPORT_MODULE();
     if (!strongSelf) return;
 
     if (type == AVAudioSessionInterruptionTypeEnded) {
-      NSError *activateError = nil;
-      if (![strongSelf setAudioSessionActive:YES error:&activateError]) {
-        NSLog(@"[Elementary] Failed to reactivate audio session: %@", activateError.localizedDescription);
-        return;
-      }
-      NSError *engineError = nil;
-      if (![strongSelf.audioEngine startAndReturnError:&engineError]) {
-        NSLog(@"[Elementary] Failed to restart engine after interruption: %@", engineError.localizedDescription);
-      } else {
-        NSLog(@"[Elementary] Engine restarted after interruption");
+      NSUInteger options = [info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+      if (strongSelf->_recovery.endInterruption(options & AVAudioSessionInterruptionOptionShouldResume)) {
+        [strongSelf resumeAfterAudioChange];
       }
     } else {
+      strongSelf->_recovery.beginInterruption();
       strongSelf.audioSessionActive = NO;
       NSLog(@"[Elementary] Audio interrupted");
     }
@@ -338,6 +335,7 @@ RCT_EXPORT_MODULE();
   // config change (route/device/format). Attempting to restart synchronously
   // inside this notification causes an RPC deadlock: the audio subsystem is
   // still mid-reconfiguration, so AudioUnitInitialize times out → abort().
+  const auto generation = _recovery.beginRouteChange();
   [self.audioEngine stop];
 
   // Defer restart to let the audio subsystem finish reconfiguring.
@@ -347,34 +345,25 @@ RCT_EXPORT_MODULE();
   dispatch_async(dispatch_get_main_queue(), ^{
     Elementary *strongSelf = weakSelf;
     if (!strongSelf) return;
-    NSUInteger generation = ++strongSelf->_configChangeGeneration;
+    strongSelf.audioSessionActive = NO;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(200 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
       Elementary *settledSelf = weakSelf;
-      if (!settledSelf || settledSelf->_configChangeGeneration != generation) return;
-
-      NSError *error = nil;
-      settledSelf.audioSessionActive = NO;
-      if (![settledSelf setAudioSessionActive:YES error:&error]) {
-        NSLog(@"[Elementary] Failed to reactivate audio session: %@", error.localizedDescription);
-        return;
-      }
-      // The runtime renders at a fixed rate and block size, so it survives the
-      // route change with its samples and graph; the mixer adapts to the new route.
-      AVAudioFormat *newFormat = [settledSelf.audioEngine.outputNode outputFormatForBus:0];
-      if (![settledSelf hasUsableOutputFormat:newFormat]) {
-        NSLog(@"[Elementary] Audio unavailable after route change: invalid output format");
-        return;
-      }
-      NSLog(@"[Elementary] Route changed: output sampleRate=%.0f (%u channels)", newFormat.sampleRate, newFormat.channelCount);
-
-      if (![settledSelf.audioEngine startAndReturnError:&error]) {
-        NSLog(@"[Elementary] Failed to restart engine after config change: %@", error.localizedDescription);
-      } else {
-        NSLog(@"[Elementary] Engine restarted after config change");
+      if (settledSelf && settledSelf->_recovery.settle(generation)) {
+        [settledSelf resumeAfterAudioChange];
       }
     });
   });
+}
+
+- (void)resumeAfterAudioChange {
+  NSError *error = nil;
+  if (![self setAudioSessionActive:YES error:&error]) return;
+  AVAudioFormat *newFormat = [self.audioEngine.outputNode outputFormatForBus:0];
+  if (![self hasUsableOutputFormat:newFormat] || _recovery.busy() || self.audioEngine.isRunning) return;
+  if (![self.audioEngine startAndReturnError:&error]) {
+    NSLog(@"[Elementary] Failed to resume engine: %@", error.localizedDescription);
+  }
 }
 
 + (BOOL) requiresMainQueueSetup {
@@ -435,12 +424,15 @@ RCT_EXPORT_MODULE();
   // races between interruption notifications, dispatch_after blocks, and
   // JS-thread exported methods.
   if ([NSThread isMainThread]) {
+    if (active && _recovery.busy()) return NO;
     return [self setAudioSessionActiveOnMainThread:active error:error];
   } else {
     __block BOOL result = NO;
     __block NSError *blockError = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
-      result = [self setAudioSessionActiveOnMainThread:active error:&blockError];
+      if (!active || !self->_recovery.busy()) {
+        result = [self setAudioSessionActiveOnMainThread:active error:&blockError];
+      }
     });
     if (error && blockError) *error = blockError;
     return result;
@@ -460,6 +452,7 @@ RCT_EXPORT_MODULE();
   BOOL success = [[AVAudioSession sharedInstance] setActive:active error:error];
   if (success) {
     self.audioSessionActive = active;
+    _recovery.didSetActive(active);
   }
   return success;
 }

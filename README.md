@@ -104,6 +104,9 @@ The native decoder supports **WAV, MP3 and FLAC** on iOS and Android. Use
 samples to the engine rate and average all input channels for `el.sample`. For the
 original rate and separate channels, use PCM readback.
 
+Playback accepts 8–192 kHz sources. A load rejects before decoding if its
+estimated PCM and resampling buffers would exceed 128 MiB across all channels.
+
 If you need decoded samples for slicing,
 resampling or waveform analysis, use the readback API:
 

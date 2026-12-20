@@ -60,6 +60,12 @@ namespace elementary {
             return result;
         }
 
+        if (targetSampleRate && !playbackFitsBudget(totalFrames, channels, sampleRate, targetSampleRate)) {
+            result.error = "Playback requires nonempty 8–192 kHz audio within the 128 MiB conversion budget";
+            ma_decoder_uninit(&decoder);
+            return result;
+        }
+
         std::vector<float> interleavedData(totalFrames * channels);
         ma_uint64 framesRead = 0;
         ma_result readResult = ma_decoder_read_pcm_frames(&decoder, interleavedData.data(), totalFrames, &framesRead);
@@ -90,6 +96,7 @@ namespace elementary {
 
         if (targetSampleRate != 0 && targetSampleRate != sampleRate && framesRead > 0) {
             std::vector<float> converted;
+            converted.reserve(convertedFrames(framesRead, sampleRate, targetSampleRate) * channels);
             for (uint32_t ch = 0; ch < channels; ++ch) {
                 const auto channel = resampleChannel(result.data.data() + ch * framesRead, framesRead, sampleRate, targetSampleRate);
                 converted.insert(converted.end(), channel.begin(), channel.end());
