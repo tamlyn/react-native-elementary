@@ -193,13 +193,17 @@ export function configureEventPolling(intervalMs: number): Promise<boolean> {
  *
  * @param nodeHash - The elem node hash (from node.hash after creating with el.*)
  * @param key - The property name to update (e.g. 'value')
- * @param value - The new numeric value
+ * @param value - The new finite numeric value
+ * @throws RangeError if value is NaN or infinite.
  */
 export function setProperty(
   nodeHash: number,
   key: string,
   value: number
 ): void {
+  if (!Number.isFinite(value)) {
+    throw new RangeError('setProperty value must be finite');
+  }
   ElementaryModule.setProperty(nodeHash, key, value);
 }
 

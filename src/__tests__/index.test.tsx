@@ -173,6 +173,15 @@ describe('react-native-elementary', () => {
   });
 
   describe('setProperty', () => {
+    it.each([NaN, Infinity, -Infinity])(
+      'rejects %s before calling native setProperty',
+      (value) => {
+        const { setProperty } = require('../index');
+        expect(() => setProperty(12345, 'gain', value)).toThrow(RangeError);
+        expect(mockElementary.setProperty).not.toHaveBeenCalled();
+      }
+    );
+
     it('calls native setProperty', () => {
       const { setProperty } = require('../index');
       setProperty(12345, 'value', 0.5);

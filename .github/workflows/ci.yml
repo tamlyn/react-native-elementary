@@ -47,6 +47,8 @@ jobs:
         run: |
           clang++ -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer ios/tests/AudioStabilityTests.cpp -o /tmp/audio-stability-tests
           /tmp/audio-stability-tests
+          clang++ -std=c++17 -Icpp/vendor/elementary/runtime cpp/tests/QueuedEventsTests.cpp -o /tmp/queued-events-tests
+          /tmp/queued-events-tests
 
       - name: Setup
         uses: ./.github/actions/setup
