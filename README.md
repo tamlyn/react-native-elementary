@@ -99,9 +99,12 @@ import { disableAudioSessionManagement } from 'react-native-elementary';
 disableAudioSessionManagement();
 ```
 
-`activateAudioSession()` and `deactivateAudioSession()` are also available when
-you need to explicitly control the iOS session lifecycle. These audio-session
-helpers are no-ops on Android.
+`activateAudioSession()` and `deactivateAudioSession()` control playback on
+both platforms. Android requests focus on the first render or activation, not
+on import. Activation returns `false` if the host is paused, focus is denied or
+the device doesn't start. This reports current playback readiness; call
+`deactivateAudioSession()` to prevent later automatic resumption. Only the
+configuration and management opt-out helpers are iOS-specific.
 
 ## Reading audio files
 

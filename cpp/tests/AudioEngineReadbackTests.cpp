@@ -16,7 +16,11 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     // Compiled with miniaudio's null backend only: no physical audio device.
     elementary::AudioEngine engine;
+    assert(!engine.isDeviceRunning());
+    engine.startDevice();
+    assert(engine.isDeviceRunning());
     engine.stopDevice();
+    assert(!engine.isDeviceRunning());
     const std::string fixture = argv[1];
     assert(engine.loadAudioResource("playback", fixture).success);
     assert(playbackKeys(engine) == std::set<std::string>{"playback"});

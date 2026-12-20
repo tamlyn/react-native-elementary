@@ -36,6 +36,9 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private var audioFocusRequest: AudioFocusRequest? = null
   private var hasAudioFocus = false
+  private var sessionEnabled = true
+  private var playbackRequested = false
+  private var hostPaused = false
   private var eventPollHandler: Handler? = null
   private var eventPollRunnable: Runnable? = null
   private var eventPollIntervalMs: Long = 33 // Default ~30Hz
@@ -45,6 +48,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     when (focusChange) {
       AudioManager.AUDIOFOCUS_GAIN -> {
+        if (!playbackRequested || hostPaused || !sessionEnabled) return@OnAudioFocusChangeListener
         Log.d(TAG, "Audio focus gained, restarting device")
         hasAudioFocus = true
         nativeStartDevice()
@@ -72,7 +76,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
       if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
         Log.d(TAG, "Audio becoming noisy (headphones disconnected), restarting device")
         nativeStopDevice()
-        nativeStartDevice()
+        if (sessionEnabled && !hostPaused && hasAudioFocus) nativeStartDevice()
       }
     }
   }
@@ -89,16 +93,36 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun applyInstructions(message: String) {
     nativeApplyInstructions(message)
+    reactApplicationContext.runOnUiQueueThread {
+      if (!playbackRequested && sessionEnabled) {
+        playbackRequested = true
+        resumePlayback()
+      }
+    }
   }
 
   @ReactMethod
   fun activateAudioSession(promise: Promise) {
-    promise.resolve(true)
+    reactApplicationContext.runOnUiQueueThread {
+      if (hostPaused) {
+        promise.resolve(false)
+        return@runOnUiQueueThread
+      }
+      sessionEnabled = true
+      playbackRequested = true
+      resumePlayback()
+      promise.resolve(hasAudioFocus && nativeIsDeviceRunning())
+    }
   }
 
   @ReactMethod
   fun deactivateAudioSession(promise: Promise) {
-    promise.resolve(true)
+    reactApplicationContext.runOnUiQueueThread {
+      sessionEnabled = false
+      nativeStopDevice()
+      abandonAudioFocus()
+      promise.resolve(true)
+    }
   }
 
   @ReactMethod
@@ -316,6 +340,12 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   override fun onHostResume() {
+    hostPaused = false
+    resumePlayback()
+  }
+
+  private fun resumePlayback() {
+    if (!playbackRequested || hostPaused || !sessionEnabled) return
     if (!hasAudioFocus) {
       Log.d(TAG, "Host resumed without audio focus, re-requesting")
       requestAudioFocus()
@@ -327,7 +357,11 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  override fun onHostPause() {}
+  override fun onHostPause() {
+    nativeStopDevice()
+    hostPaused = true
+    abandonAudioFocus()
+  }
 
   override fun onHostDestroy() {
     stopEventPolling()
@@ -408,9 +442,9 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   init {
     System.loadLibrary("react-native-elementary")
+    // Create the runtime for preloads, but don't claim focus or start audio
+    // until the first graph or an explicit activation.
     nativeStartAudioEngine()
-
-    requestAudioFocus()
 
     val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
     reactContext.registerReceiver(noisyAudioReceiver, filter)

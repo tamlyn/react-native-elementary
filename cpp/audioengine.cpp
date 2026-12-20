@@ -142,8 +142,8 @@ namespace elementary {
             return;
         }
 
+        // The Android session owner starts playback only after acquiring focus.
         deviceInitialized = true;
-        ma_device_start(&device);
     }
 
     void AudioEngine::audioCallback(ma_device* pDevice, void* pOutput, const void* /* pInput */, ma_uint32 frameCount) {
