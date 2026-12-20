@@ -99,7 +99,15 @@ helpers are no-ops on Android.
 ## Reading audio files
 
 The native decoder supports **WAV, MP3 and FLAC** on iOS and Android. Use
-`loadAudioResource` for VFS playback. If you need decoded samples for slicing,
+`loadAudioResource` for VFS playback. The engine runs at 44.1 kHz on both platforms.
+`getSampleRate()` reports that rate, not the hardware rate. Playback loads convert
+samples to the engine rate and average all input channels for `el.sample`. For the
+original rate and separate channels, use PCM readback.
+
+Playback accepts 8–192 kHz sources. A load rejects before decoding if its
+estimated PCM and resampling buffers would exceed 128 MiB across all channels.
+
+If you need decoded samples for slicing,
 resampling or waveform analysis, use the readback API:
 
 ```tsx

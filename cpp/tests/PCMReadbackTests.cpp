@@ -1,5 +1,7 @@
 #include "../AudioResourceLoader.h"
+#include "../SincResampler.h"
 #include "../PCMReadbackStore.h"
+#include "../vendor/elementary/runtime/elem/AudioBufferResource.h"
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_NO_DEVICE_IO
 #include "../miniaudio.h"
@@ -118,11 +120,35 @@ int main(int argc, char** argv) {
     writeWav(stereo, 2, 48000, 12000, true);
     verifyDecode(mono, 1, 8000, 2000, 2000);
     verifyDecode(stereo, 2, 48000, 12000, 12000);
+    auto playback = elementary::AudioResourceLoader::loadFile(
+        "playback", stereo, false, elementary::kEngineSampleRate);
+    assert(playback.success && playback.info.sampleRate == 44100);
+    assert(playback.info.sampleCount == 11025);
+    auto resource = playback.makePlaybackResource();
+    auto mix = resource->getChannelData(0);
+    for (size_t i = 64; i < 11025 - 64; ++i) {
+        const double phase = 2 * 3.141592653589793 * 440 * i / 44100;
+        assert(std::abs(mix.data()[i] - (0.2 * std::sin(phase) + 0.1 * std::sin(2 * phase))) < 0.0001);
+    }
+    elementary::AudioLoadResult surround{};
+    surround.info.channels = 4;
+    surround.info.sampleCount = 2;
+    surround.data = {0, 0, 0, 0, 1, 0, 0, -1};
+    auto downmix = surround.makePlaybackResource();
+    assert(downmix->getChannelData(0).data()[0] == 0.25f);
+    assert(downmix->getChannelData(0).data()[1] == -0.25f);
     verifyDecode(fixtures + "/stereo-48k.mp3", 2, 48000, 12000, 15000);
     verifyDecode(fixtures + "/stereo-48k.flac", 2, 48000, 12000, 12000);
     verifyRanges();
 
+    assert(!elementary::playbackFitsBudget(UINT64_MAX, 2, 48000, 44100));
+    assert(!elementary::playbackFitsBudget(8000, 1, 1, 44100));
+    assert(!elementary::playbackFitsBudget(8000 * 300, 4, 8000, 44100));
+    assert(elementary::playbackFitsBudget(8000 * 61, 2, 8000, 44100));
+    assert(elementary::playbackFitsBudget(48000, 2, 48000, 48000));
     const auto limit = temporary + "/limit.wav";
+    writeWav(limit, 1, 4000, 1000);
+    assert(!elementary::AudioResourceLoader::loadFile("bad-rate", limit, false, 44100).success);
     writeWav(limit, 1, 8000, 8000 * 60);
     assert(elementary::AudioResourceLoader::loadFile("limit", limit, true).success);
     const auto tooLong = temporary + "/too-long.wav";

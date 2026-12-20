@@ -62,14 +62,15 @@ namespace elementary {
     }
 
     AudioLoadResult AudioEngine::loadAudioResource(const std::string& key, const std::string& filePath, bool readback) {
-        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath, readback);
+        // Sampler imports use source-frame coordinates, not playback frames.
+        AudioLoadResult result = AudioResourceLoader::loadFile(key, filePath, readback, readback ? 0 : kEngineSampleRate);
 
         if (!result.success) {
             return result;
         }
 
-        // Readback imports are independent of playback: no second PCM copy,
-        // runtime lock, VFS registration, or playback-resource pruning on unload.
+        // Readback-only imports stay in pcmReadback and must never register
+        // un-resampled source-rate PCM into the 44.1 kHz live runtime.
         if (readback) {
             AudioLoadResult metadata{};
             metadata.success = true;
@@ -78,18 +79,7 @@ namespace elementary {
             return metadata;
         }
 
-        size_t numChannels = result.info.channels;
-        size_t numSamples = result.info.sampleCount;
-        std::vector<float*> channelPtrs(numChannels);
-        for (size_t ch = 0; ch < numChannels; ++ch) {
-            channelPtrs[ch] = result.data.data() + (ch * numSamples);
-        }
-
-        auto resource = std::make_unique<elem::AudioBufferResource>(
-            channelPtrs.data(),
-            numChannels,
-            numSamples
-        );
+        auto resource = result.makePlaybackResource();
         // Hold runtimeMutex while modifying sharedResourceMap.
         // loadAudioResource runs on a background thread (Kotlin Thread{}),
         // while applyInstructions runs on the JS thread and reads the same map
@@ -116,8 +106,8 @@ namespace elementary {
     }
 
     bool AudioEngine::unloadAudioResource(const std::string& key) {
-        const bool removedReadback = pcmReadback.erase(key);
         bool found = false;
+        const bool removedReadback = pcmReadback.erase(key);
 
         {
             std::lock_guard<std::mutex> lock(resourceMutex);
@@ -137,12 +127,12 @@ namespace elementary {
     }
 
     void AudioEngine::initializeDevice() {
-        proxy = std::make_unique<DeviceProxy>(44100.0, 1024);
+        proxy = std::make_unique<DeviceProxy>(static_cast<double>(kEngineSampleRate), 1024);
         
         deviceConfig.playback.pDeviceID = nullptr;
         deviceConfig.playback.format = ma_format_f32;
         deviceConfig.playback.channels = 2;
-        deviceConfig.sampleRate = 44100;
+        deviceConfig.sampleRate = kEngineSampleRate;
         deviceConfig.dataCallback = audioCallback;
         deviceConfig.pUserData = proxy.get();
 

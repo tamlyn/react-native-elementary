@@ -2,6 +2,7 @@
 #import <TargetConditionals.h>
 
 #include <cmath>
+#include "PlaybackRecovery.h"
 #include "QueuedEventPoller.h"
 #include "../cpp/AudioResourceLoader.h"
 #include "../cpp/vendor/elementary/runtime/elem/AudioBufferResource.h"
@@ -19,7 +20,9 @@ static const unsigned char kSimulatorRoutePrimerWav[17684] = {
 };
 #endif
 
-@implementation Elementary
+@implementation Elementary {
+  PlaybackRecovery _recovery;
+}
 
 // Main-thread dispatch policy:
 //
@@ -132,8 +135,6 @@ RCT_EXPORT_MODULE();
   self.audioEngine = [[AVAudioEngine alloc] init];
 
   AVAudioFormat *outputFormat = [self.audioEngine.outputNode outputFormatForBus:0];
-  int numOutputChannels = outputFormat.channelCount;
-
   if (![self hasUsableOutputFormat:outputFormat]) {
     NSLog(@"[Elementary] Audio unavailable: invalid output format");
     self.audioEngine = nil;
@@ -145,12 +146,20 @@ RCT_EXPORT_MODULE();
 
   AVAudioMixerNode *mixerNode = self.audioEngine.mainMixerNode;
 
+  // Render at a fixed rate and layout, and let the mixer convert to the output
+  // route. Samples and slice offsets are in engine frames, so following the
+  // hardware rate would change their pitch, and a route change would need a new
+  // runtime without the loaded samples or graph.
+  const int numOutputChannels = 2;
+  AVAudioFormat *engineFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:elementary::kEngineSampleRate
+                                                                               channels:numOutputChannels];
+
   // Captured owners release pointer storage when the source node is released.
   auto inputBuffer = std::make_shared<std::vector<const float *>>(numOutputChannels, nullptr);
   auto outputBuffer = std::make_shared<std::vector<float *>>(numOutputChannels, nullptr);
 
-  NSLog(@"[Elementary] Init: %d output channels, sampleRate=%.0f, IOBufferDuration=%.4fs",
-        numOutputChannels, outputFormat.sampleRate, [AVAudioSession sharedInstance].IOBufferDuration);
+  NSLog(@"[Elementary] Init: engine sampleRate=%.0f, output sampleRate=%.0f (%u channels), IOBufferDuration=%.4fs",
+        engineFormat.sampleRate, outputFormat.sampleRate, outputFormat.channelCount, [AVAudioSession sharedInstance].IOBufferDuration);
 
   AVAudioSourceNode *sourceNode = [[AVAudioSourceNode alloc] initWithRenderBlock:^OSStatus(
           BOOL * _Nonnull isSilence,
@@ -198,14 +207,14 @@ RCT_EXPORT_MODULE();
   }];
 
   [self.audioEngine attachNode:sourceNode];
-  [self.audioEngine connect:sourceNode to:mixerNode format:outputFormat];
+  [self.audioEngine connect:sourceNode to:mixerNode format:engineFormat];
 
   int bufferSize = [self computeBufferSizeFromSession];
   NSLog(@"[Elementary] Runtime fixed block size: %d frames", bufferSize);
   {
     std::lock_guard<std::mutex> lock(_runtimeMutex);
     _fixedBlockRenderer.configure(numOutputChannels, bufferSize);
-    self.runtime = std::make_shared<elem::Runtime<float>>(outputFormat.sampleRate, bufferSize);
+    self.runtime = std::make_shared<elem::Runtime<float>>(engineFormat.sampleRate, bufferSize);
   }
 
   NSError *error = nil;
@@ -290,6 +299,7 @@ RCT_EXPORT_MODULE();
 }
 
 - (void)dealloc {
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
   if (self.eventPollTimer) {
     dispatch_source_cancel(self.eventPollTimer);
     self.eventPollTimer = nil;
@@ -300,22 +310,22 @@ RCT_EXPORT_MODULE();
   NSDictionary *info = notification.userInfo;
   AVAudioSessionInterruptionType type = (AVAudioSessionInterruptionType)[info[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
 
-  if (type == AVAudioSessionInterruptionTypeEnded) {
-    NSError *activateError = nil;
-    if (![self setAudioSessionActive:YES error:&activateError]) {
-      NSLog(@"[Elementary] Failed to reactivate audio session: %@", activateError.localizedDescription);
-      return;
-    }
-    NSError *engineError = nil;
-    if (![self.audioEngine startAndReturnError:&engineError]) {
-      NSLog(@"[Elementary] Failed to restart engine after interruption: %@", engineError.localizedDescription);
+  __weak Elementary *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    Elementary *strongSelf = weakSelf;
+    if (!strongSelf) return;
+
+    if (type == AVAudioSessionInterruptionTypeEnded) {
+      NSUInteger options = [info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+      if (strongSelf->_recovery.endInterruption(options & AVAudioSessionInterruptionOptionShouldResume)) {
+        [strongSelf resumeAfterAudioChange];
+      }
     } else {
-      NSLog(@"[Elementary] Engine restarted after interruption");
+      strongSelf->_recovery.beginInterruption();
+      strongSelf.audioSessionActive = NO;
+      NSLog(@"[Elementary] Audio interrupted");
     }
-  } else {
-    self.audioSessionActive = NO;
-    NSLog(@"[Elementary] Audio interrupted");
-  }
+  });
 }
 
 - (void)handleEngineConfigChange:(NSNotification *)notification {
@@ -325,43 +335,35 @@ RCT_EXPORT_MODULE();
   // config change (route/device/format). Attempting to restart synchronously
   // inside this notification causes an RPC deadlock: the audio subsystem is
   // still mid-reconfiguration, so AudioUnitInitialize times out → abort().
+  const auto generation = _recovery.beginRouteChange();
   [self.audioEngine stop];
 
   // Defer restart to let the audio subsystem finish reconfiguring.
-  // 200ms is enough for the OS to release locks and settle the new route.
+  // Debounce back-to-back route notifications with a generation counter so an
+  // earlier timer never restarts mid-reconfiguration of a newer change.
   __weak Elementary *weakSelf = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(200 * NSEC_PER_MSEC)),
-                 dispatch_get_main_queue(), ^{
+  dispatch_async(dispatch_get_main_queue(), ^{
     Elementary *strongSelf = weakSelf;
     if (!strongSelf) return;
-
-    NSError *error = nil;
     strongSelf.audioSessionActive = NO;
-    if (![strongSelf setAudioSessionActive:YES error:&error]) {
-      NSLog(@"[Elementary] Failed to reactivate audio session after config change: %@", error.localizedDescription);
-      return;
-    }
-    // Resize the runtime while the engine is stopped so no callback can observe
-    // the previous route's capacity after the new route starts rendering.
-    AVAudioFormat *newFormat = [strongSelf.audioEngine.outputNode outputFormatForBus:0];
-    if (![strongSelf hasUsableOutputFormat:newFormat]) {
-      NSLog(@"[Elementary] Audio unavailable after route change: invalid output format");
-      return;
-    }
-    int newBufferSize = [strongSelf computeBufferSizeFromSession];
-    NSLog(@"[Elementary] Recreating runtime: sampleRate=%.0f, blockSize=%d", newFormat.sampleRate, newBufferSize);
-    {
-      std::lock_guard<std::mutex> lock(strongSelf->_runtimeMutex);
-      strongSelf->_fixedBlockRenderer.configure(newFormat.channelCount, newBufferSize);
-      strongSelf.runtime = std::make_shared<elem::Runtime<float>>(newFormat.sampleRate, newBufferSize);
-    }
-
-    if (![strongSelf.audioEngine startAndReturnError:&error]) {
-      NSLog(@"[Elementary] Failed to restart engine after config change: %@", error.localizedDescription);
-    } else {
-      NSLog(@"[Elementary] Engine restarted after config change");
-    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(200 * NSEC_PER_MSEC)),
+                   dispatch_get_main_queue(), ^{
+      Elementary *settledSelf = weakSelf;
+      if (settledSelf && settledSelf->_recovery.settle(generation)) {
+        [settledSelf resumeAfterAudioChange];
+      }
+    });
   });
+}
+
+- (void)resumeAfterAudioChange {
+  NSError *error = nil;
+  if (![self setAudioSessionActive:YES error:&error]) return;
+  AVAudioFormat *newFormat = [self.audioEngine.outputNode outputFormatForBus:0];
+  if (![self hasUsableOutputFormat:newFormat] || _recovery.busy() || self.audioEngine.isRunning) return;
+  if (![self.audioEngine startAndReturnError:&error]) {
+    NSLog(@"[Elementary] Failed to resume engine: %@", error.localizedDescription);
+  }
 }
 
 + (BOOL) requiresMainQueueSetup {
@@ -396,8 +398,11 @@ RCT_EXPORT_MODULE();
 
   // Compute the preferred buffer duration from the actual session sample rate
   // (after category is set) so the requested buffer equals the intended
-  // 512 frames regardless of device sample rate.
-  double preferredBufferDuration = 512.0 / session.sampleRate;
+  // 512 frames regardless of device sample rate. Guard against 0 before activation.
+  double sessionRate = (std::isfinite(session.sampleRate) && session.sampleRate > 0)
+    ? session.sampleRate
+    : static_cast<double>(elementary::kEngineSampleRate);
+  double preferredBufferDuration = 512.0 / sessionRate;
   NSError *bufferError = nil;
   if (![session setPreferredIOBufferDuration:preferredBufferDuration error:&bufferError]) {
     if (error) *error = bufferError;
@@ -419,12 +424,15 @@ RCT_EXPORT_MODULE();
   // races between interruption notifications, dispatch_after blocks, and
   // JS-thread exported methods.
   if ([NSThread isMainThread]) {
+    if (active && _recovery.busy()) return NO;
     return [self setAudioSessionActiveOnMainThread:active error:error];
   } else {
     __block BOOL result = NO;
     __block NSError *blockError = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
-      result = [self setAudioSessionActiveOnMainThread:active error:&blockError];
+      if (!active || !self->_recovery.busy()) {
+        result = [self setAudioSessionActiveOnMainThread:active error:&blockError];
+      }
     });
     if (error && blockError) *error = blockError;
     return result;
@@ -444,6 +452,7 @@ RCT_EXPORT_MODULE();
   BOOL success = [[AVAudioSession sharedInstance] setActive:active error:error];
   if (success) {
     self.audioSessionActive = active;
+    _recovery.didSetActive(active);
   }
   return success;
 }
@@ -495,7 +504,7 @@ RCT_EXPORT_MODULE();
 
 - (int)computeBufferSizeFromSession {
   AVAudioSession *session = [AVAudioSession sharedInstance];
-  double frames = [self.audioEngine.outputNode outputFormatForBus:0].sampleRate * session.IOBufferDuration;
+  double frames = elementary::kEngineSampleRate * session.IOBufferDuration;
   return std::isfinite(frames) && frames >= 1 && frames <= 4096 ? (int)std::round(frames) : 512;
 }
 
@@ -585,7 +594,8 @@ RCT_EXPORT_METHOD(getAudioInfo:(RCTPromiseResolveBlock)resolve
     }
     resolve(@{
       @"channels": @(format.channelCount),
-      @"sampleRate": @(format.sampleRate),
+      @"sampleRate": @(elementary::kEngineSampleRate),
+      @"outputSampleRate": @(format.sampleRate),
       @"engineRunning": @(self.audioEngine.isRunning),
       @"runtimeReady": @(runtimeReady),
     });
@@ -680,8 +690,8 @@ RCT_EXPORT_METHOD(getSampleRate:(RCTPromiseResolveBlock)resolve
 #endif
 {
   [self dispatchMainWithEngineInit:^{
-    NSNumber *sampleRate = @([self.audioEngine.outputNode outputFormatForBus:0].sampleRate);
-    resolve(sampleRate);
+    // Report the DSP runtime's fixed sample rate, not the hardware output route's.
+    resolve(@(elementary::kEngineSampleRate));
   } reject:reject];
 }
 
@@ -750,25 +760,14 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
       std::string keyStr = [key UTF8String];
       std::string filePathStr = [filePath UTF8String];
 
-      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr);
+      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr, false, elementary::kEngineSampleRate);
 
       if (!result.success) {
         reject(@"E_LOAD_FAILED", [NSString stringWithUTF8String:result.error.c_str()], nil);
         return;
       }
 
-      size_t numChannels = result.info.channels;
-      size_t numSamples = result.info.sampleCount;
-      std::vector<float*> channelPtrs(numChannels);
-      for (size_t ch = 0; ch < numChannels; ++ch) {
-        channelPtrs[ch] = result.data.data() + (ch * numSamples);
-      }
-
-      auto resource = std::make_unique<elem::AudioBufferResource>(
-        channelPtrs.data(),
-        numChannels,
-        numSamples
-      );
+      auto resource = result.makePlaybackResource();
       bool runtimeReady;
       bool added = false;
       {

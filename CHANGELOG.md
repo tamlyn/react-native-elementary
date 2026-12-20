@@ -4,7 +4,8 @@
 
 ### Features
 
-- Add bounded PCM readback for native WAV, MP3 and FLAC imports through `loadAudioResourceForReadback` and `readAudioResourcePCM`. Ordinary VFS loading remains unchanged; M4A/AAC is not supported.
+- Add bounded PCM readback for native WAV, MP3 and FLAC imports through `loadAudioResourceForReadback` and `readAudioResourcePCM`. M4A/AAC is not supported.
+- Playback now runs at 44.1 kHz across routes. VFS loads resample to this rate and mix stereo to mono. PCM readback retains the source rate and channels.
 
 ## 0.4.1-beta.4
 

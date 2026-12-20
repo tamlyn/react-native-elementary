@@ -1,9 +1,31 @@
 #include "AudioResourceLoader.h"
+#include <algorithm>
+#include "vendor/elementary/runtime/elem/AudioBufferResource.h"
+#include "SincResampler.h"
 #include "miniaudio.h"
 
 namespace elementary {
 
-    AudioLoadResult AudioResourceLoader::loadFile(const std::string& key, const std::string& filePath, bool boundedReadback) {
+    // el.sample reads only channel zero. Match the browser's mono mix at
+    // registration, off the audio thread, without altering stereo PCM readback.
+    std::unique_ptr<elem::AudioBufferResource> AudioLoadResult::makePlaybackResource() const {
+        const size_t frames = info.sampleCount;
+        auto resource = std::make_unique<elem::AudioBufferResource>(1, frames);
+        auto* mono = resource->getChannelData(0).data();
+        if (info.channels == 1) {
+            std::copy_n(data.data(), frames, mono);
+        } else {
+            for (size_t i = 0; i < frames; ++i) {
+                double sum = 0;
+                for (size_t ch = 0; ch < info.channels; ++ch)
+                    sum += data[ch * frames + i];
+                mono[i] = static_cast<float>(sum / info.channels);
+            }
+        }
+        return resource;
+    }
+
+    AudioLoadResult AudioResourceLoader::loadFile(const std::string& key, const std::string& filePath, bool boundedReadback, uint32_t targetSampleRate) {
         AudioLoadResult result{};
         result.success = false;
         result.info.key = key;
@@ -38,6 +60,12 @@ namespace elementary {
             return result;
         }
 
+        if (targetSampleRate && !playbackFitsBudget(totalFrames, channels, sampleRate, targetSampleRate)) {
+            result.error = "Playback requires nonempty 8–192 kHz audio within the 128 MiB conversion budget";
+            ma_decoder_uninit(&decoder);
+            return result;
+        }
+
         std::vector<float> interleavedData(totalFrames * channels);
         ma_uint64 framesRead = 0;
         ma_result readResult = ma_decoder_read_pcm_frames(&decoder, interleavedData.data(), totalFrames, &framesRead);
@@ -64,6 +92,18 @@ namespace elementary {
             for (ma_uint64 frame = 0; frame < framesRead; ++frame) {
                 result.data[ch * framesRead + frame] = interleavedData[frame * channels + ch];
             }
+        }
+
+        if (targetSampleRate != 0 && targetSampleRate != sampleRate && framesRead > 0) {
+            std::vector<float> converted;
+            converted.reserve(convertedFrames(framesRead, sampleRate, targetSampleRate) * channels);
+            for (uint32_t ch = 0; ch < channels; ++ch) {
+                const auto channel = resampleChannel(result.data.data() + ch * framesRead, framesRead, sampleRate, targetSampleRate);
+                converted.insert(converted.end(), channel.begin(), channel.end());
+            }
+            result.data = std::move(converted);
+            framesRead = result.data.size() / channels;
+            sampleRate = targetSampleRate;
         }
 
         result.info.channels = channels;

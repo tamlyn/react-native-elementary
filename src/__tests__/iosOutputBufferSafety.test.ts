@@ -55,7 +55,7 @@ describe('iOS render buffer safety', () => {
     }
   });
 
-  it('serializes runtime replacement before route callbacks resume', () => {
+  it('keeps the graph and sample bank across route changes', () => {
     expect(source).toMatch(
       /Runtime fixed block size[\s\S]*?lock\(_runtimeMutex\);[\s\S]*?self\.runtime =/
     );
@@ -85,12 +85,8 @@ describe('iOS render buffer safety', () => {
       handlerStart
     );
     const handler = source.slice(handlerStart, handlerEnd);
-    const replacementRuntime = handler.indexOf(
-      'strongSelf.runtime = std::make_shared'
-    );
-    const replacementEngineStart = handler.indexOf('startAndReturnError');
-    expect(replacementRuntime).toBeGreaterThanOrEqual(0);
-    expect(replacementEngineStart).toBeGreaterThanOrEqual(0);
-    expect(replacementRuntime).toBeLessThan(replacementEngineStart);
+    expect(initializer).toContain('engineFormat.sampleRate, bufferSize');
+    expect(handler).toContain('startAndReturnError');
+    expect(handler).not.toMatch(/replaceRuntimeLocked|std::make_shared/);
   });
 });

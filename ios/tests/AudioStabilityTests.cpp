@@ -1,3 +1,4 @@
+#include "../PlaybackRecovery.h"
 #include "../FixedBlockRenderer.h"
 #include "../QueuedEventPoller.h"
 
@@ -80,7 +81,32 @@ static void testQueuedEvents() {
     assert(delivered == 1);
 }
 
+static void testPlaybackRecovery() {
+    PlaybackRecovery recovery;
+    auto first = recovery.beginRouteChange();
+    recovery.beginInterruption();
+    assert(!recovery.endInterruption(true));
+    assert(recovery.settle(first));
+
+    recovery.beginInterruption();
+    auto stale = recovery.beginRouteChange();
+    auto latest = recovery.beginRouteChange();
+    assert(!recovery.settle(stale));
+    assert(!recovery.settle(latest));
+    assert(recovery.endInterruption(true));
+    assert(!recovery.endInterruption(true));
+
+    recovery.beginInterruption();
+    assert(!recovery.endInterruption(false));
+    assert(!recovery.settle(recovery.beginRouteChange()));
+    recovery.didSetActive(true);
+    auto pending = recovery.beginRouteChange();
+    recovery.didSetActive(false);
+    assert(!recovery.settle(pending));
+}
+
 int main() {
+    testPlaybackRecovery();
     testFixedBlocks();
     testQueuedEvents();
 }
