@@ -64,16 +64,14 @@ export function getSampleRate(): Promise<number> {
 }
 
 /**
- * Activate Elementary's native iOS audio session.
- * No-ops on Android.
+ * Activate playback. Android resolves false if focus or startup is denied.
  */
 export function activateAudioSession(): Promise<boolean> {
   return ElementaryModule.activateAudioSession();
 }
 
 /**
- * Deactivate Elementary's native iOS audio session.
- * No-ops on Android.
+ * Stop playback until the next explicit activation.
  */
 export function deactivateAudioSession(): Promise<boolean> {
   return ElementaryModule.deactivateAudioSession();
