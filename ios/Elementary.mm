@@ -59,8 +59,10 @@ RCT_EXPORT_MODULE();
     self.audioSessionActive = NO;
     self.desiredAudioSessionCategory = AVAudioSessionCategoryPlayback;
     self.desiredAudioSessionMode = AVAudioSessionModeDefault;
-    self.desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers |
-                                      AVAudioSessionCategoryOptionAllowBluetoothA2DP;
+    // Playback already routes to A2DP outputs. Adding the Bluetooth A2DP option here
+    // narrows the allowed routes to Bluetooth headphones, which iOS rejects when
+    // none are connected (-12981 AllowedRouteTypes / -50).
+    self.desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;
     self.audioEngineInitialized = NO;
   }
   return self;
@@ -384,29 +386,21 @@ RCT_EXPORT_MODULE();
 
 #pragma mark - Audio Session Configuration
 
-- (BOOL)desiredAudioSessionOptionsAreSet {
+- (BOOL)applySessionCategory:(AVAudioSessionCategory)category
+                       mode:(AVAudioSessionMode)mode
+                    options:(AVAudioSessionCategoryOptions)options
+                      error:(NSError **)error {
   AVAudioSession *session = [AVAudioSession sharedInstance];
-  return [session.category isEqualToString:self.desiredAudioSessionCategory] &&
-         [session.mode isEqualToString:self.desiredAudioSessionMode] &&
-         session.categoryOptions == self.desiredAudioSessionOptions;
-}
-
-- (BOOL)configureAudioSessionWithError:(NSError **)error {
-  if (!self.shouldManageAudioSession) {
+  if ([session.category isEqualToString:category] && [session.mode isEqualToString:mode] &&
+      session.categoryOptions == options) {
     return YES;
   }
+  return [session setCategory:category mode:mode options:options error:error];
+}
 
+- (void)requestPreferredBufferDuration {
   AVAudioSession *session = [AVAudioSession sharedInstance];
-  if (![self desiredAudioSessionOptionsAreSet]) {
-    NSError *categoryError = nil;
-    if (![session setCategory:self.desiredAudioSessionCategory
-                         mode:self.desiredAudioSessionMode
-                      options:self.desiredAudioSessionOptions
-                        error:&categoryError]) {
-      if (error) *error = categoryError;
-      return NO;
-    }
-  }
+  if (!std::isfinite(session.sampleRate) || session.sampleRate <= 0) return;
 
   // Compute the preferred buffer duration from the actual session sample rate
   // (after category is set) so the requested buffer equals the intended
@@ -417,21 +411,11 @@ RCT_EXPORT_MODULE();
   double preferredBufferDuration = 512.0 / sessionRate;
   NSError *bufferError = nil;
   if (![session setPreferredIOBufferDuration:preferredBufferDuration error:&bufferError]) {
-    if (error) *error = bufferError;
-    return NO;
+    NSLog(@"[Elementary] Using current buffer duration: %@", bufferError.localizedDescription);
   }
-
-
-  NSLog(@"[Elementary] Configured audio session: category=%@, mode=%@, options=%lu, IOBufferDuration=%.4fs",
-        session.category, session.mode, (unsigned long)session.categoryOptions, session.IOBufferDuration);
-  return YES;
 }
 
 - (BOOL)setAudioSessionActive:(BOOL)active error:(NSError **)error {
-  if (!self.shouldManageAudioSession) {
-    return YES;
-  }
-
   // Serialize audio session state changes on the main queue to avoid data
   // races between interruption notifications, dispatch_after blocks, and
   // JS-thread exported methods.
@@ -452,13 +436,30 @@ RCT_EXPORT_MODULE();
 }
 
 - (BOOL)setAudioSessionActiveOnMainThread:(BOOL)active error:(NSError **)error {
-  if (self.audioSessionActive == active) {
+  if (!self.shouldManageAudioSession) return YES;
+  // A delayed route restart or interruption must not undo deactivation.
+  if (active && self.sessionExplicitlyInactive) return NO;
+  // A failed deactivation or a handoff to another session owner leaves the
+  // actual state unknown. Always send explicit deactivation requests to iOS.
+  if (active && self.audioSessionActive) {
     return YES;
   }
 
+  if (active) {
+    NSError *configurationError = nil;
+    if (![self applySessionCategory:self.desiredAudioSessionCategory
+                              mode:self.desiredAudioSessionMode
+                           options:self.desiredAudioSessionOptions
+                             error:&configurationError]) {
+      if (self.hasExplicitSessionConfiguration) {
+        if (error) *error = configurationError;
+        return NO;
+      }
+      NSLog(@"[Elementary] Using current session: %@", configurationError.localizedDescription);
+    }
 
-  if (active && ![self configureAudioSessionWithError:error]) {
-    return NO;
+    // The buffer size is our preference, not part of the app's configuration.
+    [self requestPreferredBufferDuration];
   }
 
   BOOL success = [[AVAudioSession sharedInstance] setActive:active error:error];
@@ -475,7 +476,8 @@ RCT_EXPORT_MODULE();
   if ([category isEqualToString:@"record"]) return AVAudioSessionCategoryRecord;
   if ([category isEqualToString:@"playAndRecord"]) return AVAudioSessionCategoryPlayAndRecord;
   if ([category isEqualToString:@"multiRoute"]) return AVAudioSessionCategoryMultiRoute;
-  return AVAudioSessionCategoryPlayback;
+  if ([category isEqualToString:@"playback"]) return AVAudioSessionCategoryPlayback;
+  return nil;
 }
 
 - (AVAudioSessionMode)audioSessionModeFromString:(NSString *)mode {
@@ -487,12 +489,14 @@ RCT_EXPORT_MODULE();
   if ([mode isEqualToString:@"spokenAudio"]) return AVAudioSessionModeSpokenAudio;
   if ([mode isEqualToString:@"voicePrompt"]) return AVAudioSessionModeVoicePrompt;
   if ([mode isEqualToString:@"videoRecording"]) return AVAudioSessionModeVideoRecording;
-  return AVAudioSessionModeDefault;
+  if ([mode isEqualToString:@"default"]) return AVAudioSessionModeDefault;
+  return nil;
 }
 
-- (AVAudioSessionCategoryOptions)audioSessionOptionsFromArray:(NSArray *)optionsArray {
+- (BOOL)parseSessionOptions:(NSArray *)optionsArray result:(AVAudioSessionCategoryOptions *)result {
   AVAudioSessionCategoryOptions options = 0;
   for (NSString *option in optionsArray) {
+    if (![option isKindOfClass:NSString.class]) return NO;
     if ([option isEqualToString:@"mixWithOthers"]) {
       options |= AVAudioSessionCategoryOptionMixWithOthers;
     } else if ([option isEqualToString:@"duckOthers"]) {
@@ -509,9 +513,12 @@ RCT_EXPORT_MODULE();
       options |= AVAudioSessionCategoryOptionAllowAirPlay;
     } else if ([option isEqualToString:@"interruptSpokenAudioAndMixWithOthers"]) {
       options |= AVAudioSessionCategoryOptionInterruptSpokenAudioAndMixWithOthers;
+    } else {
+      return NO;
     }
   }
-  return options;
+  *result = options;
+  return YES;
 }
 
 - (int)computeBufferSizeFromSession {
@@ -528,13 +535,23 @@ RCT_EXPORT_METHOD(activateAudioSession:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  NSError *error = nil;
-  if (![self setAudioSessionActive:YES error:&error]) {
-    reject(@"E_AUDIO_SESSION", @"Failed to activate audio session", error);
-    return;
-  }
-
-  resolve(@(YES));
+  dispatch_async(dispatch_get_main_queue(), ^{
+    self.sessionExplicitlyInactive = NO;
+    NSError *error = nil;
+    if (![self setAudioSessionActive:YES error:&error]) {
+      reject(@"E_AUDIO_SESSION", @"Failed to activate audio session", error);
+      return;
+    }
+    // Reactivating the session does not restart a previously stopped engine.
+    if (self.audioEngineInitialized && self.audioEngine != nil && !self.audioEngine.isRunning) {
+      NSError *engineError = nil;
+      if (![self.audioEngine startAndReturnError:&engineError]) {
+        reject(@"E_AUDIO_ENGINE", @"Failed to restart the audio engine", engineError);
+        return;
+      }
+    }
+    resolve(@(YES));
+  });
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED
@@ -545,36 +562,58 @@ RCT_EXPORT_METHOD(deactivateAudioSession:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  NSError *error = nil;
-  if (![self setAudioSessionActive:NO error:&error]) {
-    reject(@"E_AUDIO_SESSION", @"Failed to deactivate audio session", error);
-    return;
-  }
-
-  resolve(@(YES));
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.shouldManageAudioSession) {
+      self.sessionExplicitlyInactive = YES;
+      [self.audioEngine pause];
+    }
+    NSError *error = nil;
+    if (![self setAudioSessionActive:NO error:&error]) {
+      self.audioSessionActive = NO;
+      reject(@"E_AUDIO_SESSION", @"Failed to deactivate audio session", error);
+      return;
+    }
+    resolve(@(YES));
+  });
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED
 - (void)configureAudioSession:(NSString *)category
                          mode:(NSString *)mode
                       options:(NSArray *)options
+                      resolve:(RCTPromiseResolveBlock)resolve
+                       reject:(RCTPromiseRejectBlock)reject
 #else
 RCT_EXPORT_METHOD(configureAudioSession:(NSString *)category
                   mode:(NSString *)mode
-                  options:(NSArray *)options)
+                  options:(NSArray *)options
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  self.shouldManageAudioSession = YES;
-  self.desiredAudioSessionCategory = [self audioSessionCategoryFromString:category];
-  self.desiredAudioSessionMode = [self audioSessionModeFromString:mode];
-  self.desiredAudioSessionOptions = [self audioSessionOptionsFromArray:options];
-
-  if (self.audioSessionActive) {
-    NSError *error = nil;
-    if (![self configureAudioSessionWithError:&error]) {
-      NSLog(@"[Elementary] Failed to update audio session options: %@", error.localizedDescription);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    AVAudioSessionCategory requestedCategory = [self audioSessionCategoryFromString:category];
+    AVAudioSessionMode requestedMode = [self audioSessionModeFromString:mode];
+    AVAudioSessionCategoryOptions requestedOptions = 0;
+    if (!requestedCategory || !requestedMode || ![self parseSessionOptions:options result:&requestedOptions]) {
+      reject(@"E_AUDIO_SESSION", @"Unknown audio session category, mode or option", nil);
+      return;
     }
-  }
+
+    // Ask iOS before replacing the last accepted configuration. Activation stays lazy.
+    NSError *error = nil;
+    if (![self applySessionCategory:requestedCategory mode:requestedMode options:requestedOptions error:&error]) {
+      reject(@"E_AUDIO_SESSION", error.localizedDescription ?: @"Failed to configure audio session", error);
+      return;
+    }
+    self.shouldManageAudioSession = YES;
+    self.hasExplicitSessionConfiguration = YES;
+    self.desiredAudioSessionCategory = requestedCategory;
+    self.desiredAudioSessionMode = requestedMode;
+    self.desiredAudioSessionOptions = requestedOptions;
+    if (self.audioSessionActive) [self requestPreferredBufferDuration];
+    resolve(nil);
+  });
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED
@@ -583,7 +622,10 @@ RCT_EXPORT_METHOD(configureAudioSession:(NSString *)category
 RCT_EXPORT_METHOD(disableAudioSessionManagement)
 #endif
 {
-  self.shouldManageAudioSession = NO;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    self.shouldManageAudioSession = NO;
+    self.audioSessionActive = NO;
+  });
 }
 
 #pragma mark - Diagnostics

@@ -23,6 +23,63 @@ it('checks the output format before connecting or restarting the engine', () => 
   expect(guard).toBeLessThan(route.indexOf('startAndReturnError'));
 });
 
+it('only falls back to the current session for implicit defaults', () => {
+  expect(source).toContain(
+    'desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;'
+  );
+  const session = source.slice(
+    source.indexOf('- (BOOL)setAudioSessionActiveOnMainThread:'),
+    source.indexOf('- (AVAudioSessionCategory)audioSessionCategoryFromString:')
+  );
+  expect(session).toMatch(
+    /error:&configurationError\]\) \{\s*if \(self.hasExplicitSessionConfiguration\) \{[^}]*\*error = configurationError;\s*return NO;\s*\}\s*NSLog\(@"\[Elementary\] Using current session:[\s\S]*setActive:active error:error/
+  );
+  expect(session).toContain('active && self.sessionExplicitlyInactive');
+});
+
+it('rejects failed changes before replacing the last accepted configuration', () => {
+  const configure = source.slice(
+    source.indexOf('- (void)configureAudioSession:'),
+    source.indexOf('- (void)disableAudioSessionManagement')
+  );
+  expect(configure).toMatch(
+    /applySessionCategory:requestedCategory[^}]*reject\(@"E_AUDIO_SESSION"[^}]*return;\s*\}\s*self.shouldManageAudioSession = YES;\s*self.hasExplicitSessionConfiguration = YES;/
+  );
+  expect(configure).toContain(
+    'self.desiredAudioSessionOptions = requestedOptions;'
+  );
+  expect(configure).not.toContain('setActive:');
+  expect(configure).toContain(
+    'if (self.audioSessionActive) [self requestPreferredBufferDuration]'
+  );
+});
+
+it('never skips deactivation after a failed request or ownership handoff', () => {
+  const transition = source.slice(
+    source.indexOf('- (BOOL)setAudioSessionActiveOnMainThread:'),
+    source.indexOf('- (AVAudioSessionCategory)audioSessionCategoryFromString:')
+  );
+  expect(transition).not.toContain('self.audioSessionActive == active');
+  expect(transition).toMatch(
+    /if \(active && self.audioSessionActive\)[\s\S]*setActive:active error:error/
+  );
+});
+
+it('restarts a stopped engine on reactivation without a cold start', () => {
+  const activate = source.slice(
+    source.indexOf('- (void)activateAudioSession:'),
+    source.indexOf('- (void)deactivateAudioSession:')
+  );
+  expect(activate).toMatch(
+    /dispatch_async[\s\S]*sessionExplicitlyInactive = NO;[\s\S]*setAudioSessionActive:YES[\s\S]*!self.audioEngine.isRunning/
+  );
+  expect(source).toMatch(
+    /sessionExplicitlyInactive = YES;\s*\[self.audioEngine pause\];[\s\S]*setAudioSessionActive:NO/
+  );
+  expect(activate).toContain('startAndReturnError:&engineError');
+  expect(activate).not.toContain('initializeAudioEngineIfNeeded');
+});
+
 it('does not initialize the audio engine to report diagnostics', () => {
   const diagnostics = source.slice(
     source.indexOf('RCT_EXPORT_METHOD(getAudioInfo:'),

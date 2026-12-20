@@ -126,8 +126,9 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun configureAudioSession(category: String, mode: String, options: com.facebook.react.bridge.ReadableArray) {
-    // iOS-only API. Android audio focus is managed by requestAudioFocus()/abandonAudioFocus().
+  fun configureAudioSession(category: String, mode: String, options: com.facebook.react.bridge.ReadableArray, promise: Promise) {
+    // Only iOS has AVAudioSession. Leave Android audio focus alone.
+    promise.resolve(null)
   }
 
   @ReactMethod

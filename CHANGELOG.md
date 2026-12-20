@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Migration
+
+- `configureAudioSession()` now returns `Promise<void>` instead of `void`. Rebuild your iOS and Android apps after upgrading. If you call it, `await` it before the first render or resource load and handle `E_AUDIO_SESSION` if iOS rejects your settings. Apps using the default playback setup can skip the call.
+
 ### Features
 
 - Add bounded PCM readback for native WAV, MP3 and FLAC imports through `loadAudioResourceForReadback` and `readAudioResourcePCM`. M4A/AAC is not supported.

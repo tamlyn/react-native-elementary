@@ -57,6 +57,8 @@
 
 @property(nonatomic, assign) BOOL shouldManageAudioSession;
 @property(nonatomic, assign) BOOL audioSessionActive;
+@property(nonatomic, assign) BOOL sessionExplicitlyInactive;
+@property(nonatomic, assign) BOOL hasExplicitSessionConfiguration;
 @property(nonatomic, copy) AVAudioSessionCategory desiredAudioSessionCategory;
 @property(nonatomic, copy) AVAudioSessionMode desiredAudioSessionMode;
 @property(nonatomic, assign) AVAudioSessionCategoryOptions desiredAudioSessionOptions;

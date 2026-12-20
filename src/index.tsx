@@ -79,15 +79,19 @@ export function deactivateAudioSession(): Promise<boolean> {
 
 /**
  * Configure Elementary's native iOS audio session before creating/using the renderer.
- * Defaults match Elementary's playback-oriented setup.
- * No-ops on Android.
+ * Await before rendering. Rejects if iOS refuses the requested settings.
+ * Resolves without changing audio focus on Android.
  */
 export function configureAudioSession({
   iosCategory = 'playback',
   iosMode = 'default',
-  iosOptions = ['mixWithOthers', 'allowBluetoothA2DP'],
-}: AudioSessionOptions = {}): void {
-  ElementaryModule.configureAudioSession(iosCategory, iosMode, iosOptions);
+  iosOptions = iosCategory === 'playback' ? ['mixWithOthers'] : [],
+}: AudioSessionOptions = {}): Promise<void> {
+  return ElementaryModule.configureAudioSession(
+    iosCategory,
+    iosMode,
+    iosOptions
+  );
 }
 
 /**
