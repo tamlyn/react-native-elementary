@@ -441,6 +441,7 @@ RCT_EXPORT_MODULE();
 - (BOOL)setAudioSessionActiveOnMainThread:(BOOL)active error:(NSError **)error {
   // A delayed route restart or interruption must not undo deactivation.
   if (active && self.sessionExplicitlyInactive) return NO;
+  if (active && self.manualActivationPending) return NO;
   if (!self.shouldManageAudioSession) return YES;
   // A failed deactivation or a handoff to another session owner leaves the
   // actual state unknown. Always send explicit deactivation requests to iOS.
@@ -539,6 +540,7 @@ RCT_EXPORT_METHOD(activateAudioSession:(RCTPromiseResolveBlock)resolve
 #endif
 {
   dispatch_async(dispatch_get_main_queue(), ^{
+    self.manualActivationPending = NO;
     self.sessionExplicitlyInactive = NO;
     NSError *error = nil;
     if (![self setAudioSessionActive:YES error:&error]) {
@@ -626,7 +628,8 @@ RCT_EXPORT_METHOD(configureAudioSession:(NSString *)category
     self.shouldManageAudioSession = YES;
     self.hasExplicitSessionConfiguration = YES;
     self.manualLifecycle = manual;
-    if (manual && !self.audioSessionActive) self.sessionExplicitlyInactive = YES;
+    // Changing back to automatic may lift the startup gate, never an explicit stop.
+    self.manualActivationPending = manual && !self.audioSessionActive;
     self.desiredAudioSessionCategory = requestedCategory;
     self.desiredAudioSessionMode = requestedMode;
     self.desiredAudioSessionOptions = requestedOptions;
@@ -644,7 +647,7 @@ RCT_EXPORT_METHOD(disableAudioSessionManagement)
   dispatch_async(dispatch_get_main_queue(), ^{
     self.shouldManageAudioSession = NO;
     self.manualLifecycle = YES;
-    if (!self.audioEngineInitialized) self.sessionExplicitlyInactive = YES;
+    self.manualActivationPending = !self.audioEngineInitialized;
     self.audioSessionActive = NO;
   });
 }

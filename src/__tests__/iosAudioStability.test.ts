@@ -40,6 +40,23 @@ it('leaves manual recovery to the app and honors the iOS resume hint', () => {
   expect(route).toContain('settle(generation) && !settledSelf.manualLifecycle');
 });
 
+it('keeps the manual startup gate separate from an explicit stop', () => {
+  const configure = source.slice(
+    source.indexOf('- (void)configureAudioSession:'),
+    source.indexOf('#pragma mark - Diagnostics')
+  );
+  expect(configure).toContain(
+    'self.manualActivationPending = manual && !self.audioSessionActive;'
+  );
+  expect(configure).not.toContain('self.sessionExplicitlyInactive =');
+  expect(source).toContain(
+    'if (active && self.manualActivationPending) return NO;'
+  );
+  expect(source).toMatch(
+    /manualActivationPending = NO;\s*self.sessionExplicitlyInactive = NO;/
+  );
+});
+
 it('only falls back to the current session for implicit defaults', () => {
   expect(source).toContain(
     'desiredAudioSessionOptions = AVAudioSessionCategoryOptionMixWithOthers;'
