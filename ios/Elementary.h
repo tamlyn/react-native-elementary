@@ -52,6 +52,10 @@
 
 @property(nonatomic, strong) AVAudioEngine *audioEngine;
 @property(nonatomic, assign) BOOL audioEngineInitialized;
+@property(nonatomic, assign) NSUInteger engineSampleRate;
+@property(nonatomic, assign) NSUInteger requestedBlockSize;
+@property(nonatomic, assign) NSUInteger preferredBufferFrames;
+@property(nonatomic, assign) NSUInteger activeBlockSize;
 @property(nonatomic, assign) std::shared_ptr<elem::Runtime<float>> runtime;
 @property(nonatomic, strong) NSMutableSet<NSString *> *loadedResources;
 

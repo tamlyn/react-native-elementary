@@ -9,8 +9,18 @@ static std::unique_ptr<elementary::AudioEngine> audioEngine;
 // Initialize the AudioEngine instance
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_elementary_ElementaryModule_nativeStartAudioEngine(JNIEnv *env, jclass type) {
-    audioEngine = std::make_unique<elementary::AudioEngine>();
+Java_com_elementary_ElementaryModule_nativeStartAudioEngine(JNIEnv *env, jclass type, jint rate, jint blockSize) {
+    audioEngine = std::make_unique<elementary::AudioEngine>(rate, blockSize);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_elementary_ElementaryModule_nativeOutputRate(JNIEnv *, jclass) {
+    return audioEngine ? audioEngine->outputSampleRate() : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_elementary_ElementaryModule_nativeOutputFrames(JNIEnv *, jclass) {
+    return audioEngine ? audioEngine->outputBufferFrames() : 0;
 }
 
 extern "C"

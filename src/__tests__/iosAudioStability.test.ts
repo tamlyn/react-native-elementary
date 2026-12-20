@@ -114,6 +114,17 @@ it('restarts a stopped engine on reactivation without a cold start', () => {
   expect(activate).not.toContain('initializeAudioEngineIfNeeded');
 });
 
+it('queues cold property updates behind a pending render without starting the engine', () => {
+  const property = source.slice(
+    source.indexOf('- (void)setProperty:'),
+    source.indexOf('- (void)getSampleRate:')
+  );
+  expect(property).not.toContain('initializeAudioEngineIfNeeded');
+  expect(property).toMatch(
+    /dispatch_async[\s\S]*if \(!self.audioEngineInitialized\) return;/
+  );
+});
+
 it('does not initialize the audio engine to report diagnostics', () => {
   const diagnostics = source.slice(
     source.indexOf('RCT_EXPORT_METHOD(getAudioInfo:'),

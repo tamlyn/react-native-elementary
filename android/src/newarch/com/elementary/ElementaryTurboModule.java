@@ -14,6 +14,16 @@ public class ElementaryTurboModule extends NativeElementarySpec {
     }
 
     @Override
+    public void configureEngine(double sampleRate, double blockSize, double preferredBufferFrames, Promise promise) {
+        module.configureEngine(sampleRate, blockSize, preferredBufferFrames, promise);
+    }
+
+    @Override
+    public void getEngineInfo(Promise promise) {
+        module.getEngineInfo(promise);
+    }
+
+    @Override
     public void getSampleRate(Promise promise) {
         module.getSampleRate(promise);
     }

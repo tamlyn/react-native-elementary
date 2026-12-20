@@ -3,6 +3,8 @@ import { NativeModules } from 'react-native';
 // Mock the native module before importing our module
 const mockElementary = {
   getAudioInfo: jest.fn(),
+  configureEngine: jest.fn(),
+  getEngineInfo: jest.fn(),
   getSampleRate: jest.fn(),
   loadAudioResource: jest.fn(),
   loadAudioResourceForReadback: jest.fn(),
@@ -38,6 +40,47 @@ describe('react-native-elementary', () => {
       // getAudioInfo is available on the native module but not re-exported
       // as a library function. It's called internally or via NativeModules directly.
       expect(mockElementary.getAudioInfo).toBeDefined();
+    });
+  });
+
+  describe('engine configuration', () => {
+    it('preserves native block defaults and separates DSP and I/O frames', async () => {
+      const { configureEngine } = require('../index');
+      await configureEngine();
+      expect(mockElementary.configureEngine).toHaveBeenCalledWith(
+        44100,
+        0,
+        512
+      );
+      await configureEngine({
+        sampleRate: 48000,
+        blockSize: 256,
+        iosPreferredBufferFrames: 128,
+      });
+      expect(mockElementary.configureEngine).toHaveBeenLastCalledWith(
+        48000,
+        256,
+        128
+      );
+    });
+    it('rejects unsupported rates and unsafe or fractional buffer sizes', async () => {
+      const { configureEngine } = require('../index');
+      for (const settings of [
+        { sampleRate: 32000 },
+        { blockSize: 0 },
+        { blockSize: 128.5 },
+        { iosPreferredBufferFrames: 4097 },
+      ]) {
+        await expect(configureEngine(settings)).rejects.toThrow(RangeError);
+      }
+      expect(mockElementary.configureEngine).not.toHaveBeenCalled();
+    });
+    it('inspects a cold engine without activating it', async () => {
+      const { getEngineInfo } = require('../index');
+      const info = { runtimeReady: false, engineRunning: false };
+      mockElementary.getEngineInfo.mockResolvedValueOnce(info);
+      await expect(getEngineInfo()).resolves.toBe(info);
+      expect(mockElementary.activateAudioSession).not.toHaveBeenCalled();
     });
   });
 

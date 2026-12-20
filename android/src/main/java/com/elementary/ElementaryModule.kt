@@ -83,7 +83,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private val noisyAudioReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-        if (manualLifecycle) return
+        if (manualLifecycle || !engineReady) return
         nativeStopDevice()
         if (playbackRequested && sessionEnabled && !hostPaused && (focusGain == 0 || hasAudioFocus)) nativeStartDevice()
       }
@@ -94,13 +94,56 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
     return NAME
   }
 
+  @Volatile private var engineReady = false
+  private var engineRate = 44100
+  private var dspFrames = 1024
+
+  @Synchronized
+  private fun ensureEngine() {
+    if (engineReady) return
+    nativeStartAudioEngine(engineRate, dspFrames)
+    engineReady = true
+  }
+
   @ReactMethod
+  @Synchronized
+  fun configureEngine(sampleRate: Double, blockSize: Double, preferredBufferFrames: Double, promise: Promise) {
+    if (engineReady) return promise.reject("E_ENGINE_STARTED", "Configure before first use")
+    if ((sampleRate != 44100.0 && sampleRate != 48000.0) ||
+        (blockSize != 0.0 && (blockSize !in 32.0..4096.0 || blockSize % 1.0 != 0.0))) {
+      return promise.reject("E_ENGINE_CONFIG", "Invalid engine settings")
+    }
+    engineRate = sampleRate.toInt()
+    dspFrames = if (blockSize == 0.0) 1024 else blockSize.toInt()
+    promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun getEngineInfo(promise: Promise) {
+    reactApplicationContext.runOnUiQueueThread {
+      synchronized(this) {
+        promise.resolve(Arguments.createMap().apply {
+          putInt("sampleRate", engineRate)
+          putInt("blockSize", dspFrames)
+          putInt("preferredBufferFrames", 0)
+          putInt("outputSampleRate", if (engineReady) nativeOutputRate() else 0)
+          putInt("outputBufferFrames", if (engineReady) nativeOutputFrames() else 0)
+          putBoolean("engineRunning", engineReady && nativeIsDeviceRunning())
+          putBoolean("runtimeReady", engineReady)
+        })
+      }
+    }
+  }
+
+  @ReactMethod
+  @Synchronized
   fun getSampleRate(promise: Promise) {
-    promise.resolve(nativeGetSampleRate())
+    promise.resolve(engineRate)
   }
 
   @ReactMethod
   fun applyInstructions(message: String) {
+    ensureEngine()
     nativeApplyInstructions(message)
     reactApplicationContext.runOnUiQueueThread {
       if (!playbackRequested && sessionEnabled && !manualLifecycle) {
@@ -117,6 +160,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
         promise.resolve(false)
         return@runOnUiQueueThread
       }
+      ensureEngine()
       playbackRequested = true
       sessionEnabled = true
       resumePlayback()
@@ -128,7 +172,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   fun deactivateAudioSession(promise: Promise) {
     reactApplicationContext.runOnUiQueueThread {
       sessionEnabled = false
-      nativeStopDevice()
+      stopPlaybackDevice()
       abandonAudioFocus()
       promise.resolve(true)
     }
@@ -154,7 +198,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
       return promise.reject("E_AUDIO_SESSION", "Invalid playback policy")
     }
     reactApplicationContext.runOnUiQueueThread {
-      if (nativeIsDeviceRunning()) {
+      if (engineReady && nativeIsDeviceRunning()) {
         promise.reject("E_AUDIO_SESSION", "Deactivate before changing playback policy")
         return@runOnUiQueueThread
       }
@@ -250,6 +294,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   private fun loadResource(key: String, filePath: String, readback: Boolean, promise: Promise) {
+    ensureEngine()
     Thread {
       try {
         val result = nativeLoadAudioResource(key, filePath, readback)
@@ -279,6 +324,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun readAudioResourcePCM(key: String, startFrame: Double, frameCount: Double, promise: Promise) {
+    if (!engineReady) return promise.reject("E_PCM_READ", "No resource loaded")
     Thread {
       try {
         val pcm = nativeReadAudioResourcePCM(key, startFrame, frameCount)
@@ -295,7 +341,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun unloadAudioResource(key: String, promise: Promise) {
     try {
-      val result = nativeUnloadAudioResource(key)
+      val result = engineReady && nativeUnloadAudioResource(key)
       promise.resolve(result)
     } catch (e: Exception) {
       promise.reject("E_UNLOAD_FAILED", e.message, e)
@@ -316,6 +362,8 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun setProperty(nodeHash: Double, key: String, value: Double) {
+    // No graph exists yet. Don't lock in default settings for a missing node.
+    if (!engineReady) return
     // Native integrations apply renderer instruction batches via Runtime::applyInstructions:
     // https://www.elementary.audio/docs/guides/Native_Integrations#applyinstructions
     // The SET_PROPERTY opcode (3) comes from Elementary's Runtime.h.
@@ -327,10 +375,10 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun getAudioInfo(promise: Promise) {
     val info = Arguments.createMap().apply {
-      putInt("channels", nativeGetNumChannels())
-      putInt("sampleRate", nativeGetSampleRate())
-      putBoolean("engineRunning", nativeIsDeviceRunning())
-      putBoolean("runtimeReady", nativeGetSampleRate() > 0)
+      putInt("channels", if (engineReady) nativeGetNumChannels() else 0)
+      putInt("sampleRate", if (engineReady) nativeGetSampleRate() else 0)
+      putBoolean("engineRunning", engineReady && nativeIsDeviceRunning())
+      putBoolean("runtimeReady", engineReady)
     }
     promise.resolve(info)
   }
@@ -407,13 +455,13 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   override fun onHostPause() {
     hostPaused = true
     if (manualLifecycle) return
-    nativeStopDevice()
+    stopPlaybackDevice()
     abandonAudioFocus()
   }
 
   override fun onHostDestroy() {
     sessionEnabled = false
-    nativeStopDevice()
+    stopPlaybackDevice()
     stopEventPolling()
     abandonAudioFocus()
     try {
@@ -440,7 +488,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
           return
         }
         try {
-          val eventsJson = nativeProcessQueuedEvents()
+          val eventsJson = if (engineReady) nativeProcessQueuedEvents() else "[]"
           // Format: [{"type":"snapshot","source":"playhead","data":1.25}, ...]
           if (eventsJson.length > 2) { // Skip "[]"
             try {
@@ -492,7 +540,6 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   init {
     System.loadLibrary("react-native-elementary")
-    nativeStartAudioEngine()
 
     val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
     reactContext.registerReceiver(noisyAudioReceiver, filter)
@@ -509,14 +556,19 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
     // For backward compat, call startEventPolling() on mount if your
     // app uses Elementary event listeners.
 
-    Log.d(TAG, "Audio engine initialized (channels=${nativeGetNumChannels()}, sampleRate=${nativeGetSampleRate()})")
+    // Device creation waits for configuration and first use.
   }
 
   external fun nativeGetSampleRate(): Int
   external fun nativeGetNumChannels(): Int
   external fun nativeIsDeviceRunning(): Boolean
   external fun nativeApplyInstructions(message: String)
-  external fun nativeStartAudioEngine()
+  private fun stopPlaybackDevice() {
+    if (engineReady) nativeStopDevice()
+  }
+  external fun nativeStartAudioEngine(sampleRate: Int, blockSize: Int)
+  external fun nativeOutputRate(): Int
+  external fun nativeOutputFrames(): Int
   external fun nativeStopDevice()
   external fun nativeStartDevice()
   external fun nativeLoadAudioResource(key: String, filePath: String, readback: Boolean): AudioResourceInfo?

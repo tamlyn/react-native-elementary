@@ -1,9 +1,18 @@
 import { NativeModules, Platform } from 'react-native';
 import { Renderer } from '@elemaudio/core';
 import { useRef } from 'react';
-import NativeElementary, { type AudioResourceInfo } from './NativeElementary';
+import NativeElementary, {
+  type AudioResourceInfo,
+  type EngineInfo,
+} from './NativeElementary';
 
-export type { AudioResourceInfo };
+export type { AudioResourceInfo, EngineInfo };
+
+export type EngineOptions = {
+  sampleRate?: 44100 | 48000;
+  blockSize?: number;
+  iosPreferredBufferFrames?: number;
+};
 
 export type IOSAudioSessionCategory =
   | 'ambient'
@@ -63,7 +72,38 @@ const ElementaryModule =
     }
   );
 
-/** Returns the DSP sample rate (44100 Hz), independent of the output route */
+/** Configure before activation, rendering or loading resources. */
+export async function configureEngine({
+  sampleRate = 44100,
+  blockSize,
+  iosPreferredBufferFrames,
+}: EngineOptions = {}): Promise<void> {
+  if (sampleRate !== 44100 && sampleRate !== 48000) {
+    throw new RangeError('sampleRate must be 44100 or 48000');
+  }
+  for (const frames of [blockSize, iosPreferredBufferFrames]) {
+    if (
+      frames !== undefined &&
+      (!Number.isInteger(frames) || frames < 32 || frames > 4096)
+    ) {
+      throw new RangeError(
+        'Buffer sizes must be integers from 32 to 4096 frames'
+      );
+    }
+  }
+  return ElementaryModule.configureEngine(
+    sampleRate,
+    blockSize ?? 0,
+    iosPreferredBufferFrames ?? 512
+  );
+}
+
+/** Inspect the configured engine and active output without starting playback. */
+export function getEngineInfo(): Promise<EngineInfo> {
+  return ElementaryModule.getEngineInfo();
+}
+
+/** Returns the DSP sample rate, which may differ from the hardware rate. */
 export function getSampleRate(): Promise<number> {
   return ElementaryModule.getSampleRate();
 }
