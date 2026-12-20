@@ -6,7 +6,9 @@ We want this community to be friendly and respectful to each other. Please follo
 
 ## Development workflow
 
-To get started with the project, run `yarn` in the root directory to install the required dependencies for each package:
+Run `git submodule update --init --recursive` and `yarn prepare:runtime` before building native code. The pinned submodule lives at `cpp/vendor/elementary-upstream`. Preparation copies its runtime to `cpp/vendor/elementary/runtime` and applies the local patches there, leaving the submodule untouched. If upgrading an existing checkout, move the old `cpp/vendor/elementary` submodule aside before initializing the new path. CI and `prepack` prepare the same headers. npm consumers need neither Git nor a patch step.
+
+Run `yarn` in the root directory to install dependencies for each package:
 
 ```sh
 yarn

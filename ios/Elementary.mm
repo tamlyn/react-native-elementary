@@ -870,7 +870,7 @@ RCT_EXPORT_METHOD(unloadAudioResource:(NSString *)key
     if (found) {
       {
         std::lock_guard<std::mutex> lock(self->_runtimeMutex);
-        if (self.runtime != nullptr) self.runtime->pruneSharedResources();
+        if (self.runtime != nullptr) self.runtime->removeSharedResource([key UTF8String]);
       }
     }
 

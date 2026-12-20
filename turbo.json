@@ -6,6 +6,8 @@
       "inputs": [
         "package.json",
         "cpp/**",
+        "scripts/*.patch",
+        "scripts/prepare-runtime.sh",
         "android",
         "!android/build",
         "src/*.ts",
@@ -24,6 +26,8 @@
         "package.json",
         "*.podspec",
         "cpp/**",
+        "scripts/*.patch",
+        "scripts/prepare-runtime.sh",
         "ios",
         "src/*.ts",
         "src/*.tsx",
