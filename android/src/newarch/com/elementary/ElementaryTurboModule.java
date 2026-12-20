@@ -65,8 +65,8 @@ public class ElementaryTurboModule extends NativeElementarySpec {
     }
 
     @Override
-    public void loadAudioResource(String key, String filePath, Promise promise) {
-        module.loadAudioResource(key, filePath, promise);
+    public void loadAudioResource(String key, String filePath, double channel, Promise promise) {
+        module.loadAudioResource(key, filePath, channel, promise);
     }
 
     @Override

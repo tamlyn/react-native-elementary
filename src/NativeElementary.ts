@@ -38,7 +38,11 @@ export interface Spec extends TurboModule {
   removeListeners(count: number): void;
 
   // VFS methods
-  loadAudioResource(key: string, filePath: string): Promise<AudioResourceInfo>;
+  loadAudioResource(
+    key: string,
+    filePath: string,
+    channel: number
+  ): Promise<AudioResourceInfo>;
   unloadAudioResource(key: string): Promise<boolean>;
   // Bounded (60s, mono/stereo, 32 MiB PCM) load retaining PCM until unload.
   loadAudioResourceForReadback(

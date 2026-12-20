@@ -155,11 +155,22 @@ export function disableAudioSessionManagement(): void {
 }
 
 /** Load an audio file into the VFS for use with el.sample(), el.table(), etc. */
-export function loadAudioResource(
+export async function loadAudioResource(
   key: string,
-  filePath: string
+  filePath: string,
+  { channel = 'mixdown' }: { channel?: number | 'mixdown' } = {}
 ): Promise<AudioResourceInfo> {
-  return ElementaryModule.loadAudioResource(key, filePath);
+  if (
+    channel !== 'mixdown' &&
+    (!Number.isInteger(channel) || channel < 0 || channel > 0x7fffffff)
+  ) {
+    throw new RangeError('channel must be a zero-based index or mixdown');
+  }
+  return ElementaryModule.loadAudioResource(
+    key,
+    filePath,
+    channel === 'mixdown' ? -1 : channel
+  );
 }
 
 /** Decode WAV/MP3/FLAC with import limits; retain PCM until unloadAudioResource. */

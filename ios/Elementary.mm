@@ -813,16 +813,22 @@ RCT_EXPORT_METHOD(getSampleRate:(RCTPromiseResolveBlock)resolve
 #ifdef RCT_NEW_ARCH_ENABLED
 - (void)loadAudioResource:(NSString *)key
                  filePath:(NSString *)filePath
+                  channel:(double)channel
                   resolve:(RCTPromiseResolveBlock)resolve
                    reject:(RCTPromiseRejectBlock)reject
 #else
 RCT_EXPORT_METHOD(loadAudioResource:(NSString *)key
                            filePath:(NSString *)filePath
+                            channel:(double)channel
                            resolver:(RCTPromiseResolveBlock)resolve
                            rejecter:(RCTPromiseRejectBlock)reject)
 #endif
 {
-  [self loadResource:key filePath:filePath resolve:resolve reject:reject];
+  if (!std::isfinite(channel) || channel < -1 || channel > INT32_MAX || std::floor(channel) != channel) {
+    reject(@"E_LOAD_FAILED", @"Invalid channel", nil);
+    return;
+  }
+  [self loadResource:key filePath:filePath channel:(int)channel resolve:resolve reject:reject];
 }
 
 #ifdef RCT_NEW_ARCH_ENABLED
@@ -867,7 +873,7 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
   });
 }
 
-- (void)loadResource:(NSString *)key filePath:(NSString *)filePath
+- (void)loadResource:(NSString *)key filePath:(NSString *)filePath channel:(int)channel
             resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
   [self dispatchMainWithEngineInit:^{
@@ -875,7 +881,7 @@ RCT_EXPORT_METHOD(loadAudioResourceForReadback:(NSString *)key filePath:(NSStrin
       std::string keyStr = [key UTF8String];
       std::string filePathStr = [filePath UTF8String];
 
-      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr, false, (uint32_t)self.engineSampleRate);
+      elementary::AudioLoadResult result = elementary::AudioResourceLoader::loadFile(keyStr, filePathStr, false, (uint32_t)self.engineSampleRate, channel);
 
       if (!result.success) {
         reject(@"E_LOAD_FAILED", [NSString stringWithUTF8String:result.error.c_str()], nil);

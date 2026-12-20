@@ -124,6 +124,14 @@ int main(int argc, char** argv) {
         "playback", stereo, false, elementary::kEngineSampleRate);
     assert(playback.success && playback.info.sampleRate == 44100);
     assert(playback.info.sampleCount == 11025);
+    for (int ch : {0, 1}) {
+        const auto selected = elementary::AudioResourceLoader::loadFile("side", stereo, false, 44100, ch);
+        assert(selected.success && selected.info.channels == 1 && selected.info.sampleCount == 11025);
+        assert(std::equal(selected.data.begin(), selected.data.end(), playback.data.begin() + ch * 11025));
+    }
+    assert(!elementary::AudioResourceLoader::loadFile("missing", stereo, false, 44100, 2).success);
+    assert(!elementary::AudioResourceLoader::loadFile("missing", mono, false, 44100, 1).success);
+    assert(!elementary::AudioResourceLoader::loadFile("readback", stereo, true, 0, 0).success);
     auto resource = playback.makePlaybackResource();
     auto mix = resource->getChannelData(0);
     for (size_t i = 64; i < 11025 - 64; ++i) {
