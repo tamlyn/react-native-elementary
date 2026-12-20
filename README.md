@@ -64,6 +64,13 @@ const MyComponent = () => {
 };
 ```
 
+## Sine bank
+
+`mc.sineBank` takes an elapsed-time signal in seconds and up to 64
+`[frequencyHz, gain, phaseRadians]` triples in one flat `partials` array.
+The absolute frequency must be below half the engine rate. An invalid partial
+rejects the entire bank instead of silently dropping frequencies.
+
 ## iOS audio session
 
 For simple playback apps, no setup is required. `react-native-elementary` lazily

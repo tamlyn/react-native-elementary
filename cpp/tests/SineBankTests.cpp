@@ -16,6 +16,19 @@ int main() {
     float* output = samples;
     elem::BlockEvents in{}, out{};
     elem::BlockContext<float> block{&input, 1, &output, 1, 4, nullptr, true, in, out};
+    for (double sign : {-1.0, 1.0}) {
+        elementary::SineBank high(2, 44100, 4);
+        for (double hz : {22050.0, 24000.0}) {
+            elem::js::Array invalid{440.0, 1.0, 1.0, sign * hz, 1.0, 0.0};
+            assert(high.setProperty("partials", invalid) == elem::ReturnCode::InvalidPropertyValue());
+        }
+        elem::js::Array valid{sign * 18000.0, 1.0, 0.0};
+        assert(high.setProperty("partials", valid) == elem::ReturnCode::Ok());
+        time[1] = 1.0f / 44100;
+        high.process(block);
+        assert(std::abs(samples[1] - std::sin(sign * 6.283185307179586 * 18000 / 44100)) < 1e-6);
+        time[1] = 0;
+    }
     for (int pass = 0; pass < 2; ++pass) {
         node.process(block);
         for (int i = 0; i < 4; ++i) {

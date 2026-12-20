@@ -25,11 +25,16 @@ struct SineBank final : elem::GraphNode<float> {
                 return elem::ReturnCode::InvalidPropertyValue();
         }
         if (ready.load()) return elem::ReturnCode::InvalidPropertyValue();
-        const float cutoff = 0.4f * float(getSampleRate());
+        // Validate the entire bank before writing any partials so a rejected
+        // update can be retried. Signed frequencies reverse phase progression.
+        const double nyquist = 0.5 * getSampleRate();
+        for (size_t i = 0; i < data.size(); i += 3) {
+            if (std::abs(double(data[i])) >= nyquist)
+                return elem::ReturnCode::InvalidPropertyValue();
+        }
         for (size_t i = 0; i < data.size(); i += 3) {
             const double hz = data[i];
-            if (float(hz) < cutoff)
-                partials[count++] = {float(6.283185307179586 * hz), float(double(data[i+1])), float(double(data[i+2]))};
+            partials[count++] = {float(6.283185307179586 * hz), float(double(data[i+1])), float(double(data[i+2]))};
         }
         ready.store(true);
         return GraphNode::setProperty(key, value);
