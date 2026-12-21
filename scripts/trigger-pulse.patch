@@ -1,0 +1,47 @@
+--- a/runtime/elem/builtins/Core.h
++++ b/runtime/elem/builtins/Core.h
+@@ -2,2 +2,5 @@
+
++#include <atomic>
++#include <cmath>
++#include <cstdint>
+ #include "../GraphNode.h"
+@@ -148,2 +151,12 @@
+                 value.store(FloatType((js::Number) val));
++            } else if (key == "rnTriggerPulse") {
++                // Commands are transient, not graph properties to persist or replay.
++                if (!val.isNumber()) return ReturnCode::InvalidPropertyType();
++                const double command = (js::Number) val;
++                if (!std::isfinite(command) || command == 0 || std::abs(command) > UINT32_MAX ||
++                    std::trunc(command) != command) return ReturnCode::InvalidPropertyType();
++                auto ticket = static_cast<uint32_t>(std::abs(command));
++                if (command > 0) pendingPulse.store(ticket);
++                else pendingPulse.compare_exchange_strong(ticket, 0);
++                return ReturnCode::Ok();
+             }
+@@ -162,2 +175,19 @@
+             }
++
++            if (numSamples == 0) return;
++            auto ticket = pendingPulse.load();
++            if (!ticket) return;
++            // A cached reader may still remember a high gate. Send the low
++            // sample through DSP before the high, even for one-frame calls.
++            const bool primed = primedPulse == ticket;
++            if (!primed && numSamples == 1) {
++                outputData[0] = 0;
++                primedPulse = ticket;
++                return;
++            }
++            primedPulse = 0;
++            if (pendingPulse.compare_exchange_strong(ticket, 0)) {
++                if (!primed) outputData[0] = 0;
++                outputData[primed ? 0 : 1] = 1;
++            }
+         }
+@@ -166,2 +196,5 @@
+         std::atomic<FloatType> value = 1;
++        static_assert(std::atomic<uint32_t>::is_always_lock_free);
++        std::atomic<uint32_t> pendingPulse{0};
++        uint32_t primedPulse = 0; // audio thread only
+     };

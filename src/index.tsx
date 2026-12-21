@@ -250,8 +250,8 @@ export function configureEventPolling(intervalMs: number): Promise<boolean> {
 
 /**
  * Update a property on a graph node without re-rendering the entire graph.
- * This operates directly on the audio thread — ideal for real-time MIDI
- * note triggering, parameter automation, and any time-critical updates.
+ * Writes can coalesce between audio callbacks. For a one-shot sample gate,
+ * use triggerPulse instead of writing 'value' low then high.
  *
  * @param nodeHash - The elem node hash (from node.hash after creating with el.*)
  * @param key - The property name to update (e.g. 'value')
@@ -267,6 +267,23 @@ export function setProperty(
     throw new RangeError('setProperty value must be finite');
   }
   ElementaryModule.setProperty(nodeHash, key, value);
+}
+
+let pulseTicket = 0;
+
+/**
+ * Pulse a dedicated zero-valued el.const feeding a trigger-mode sample.
+ * The latest pending press wins. Call the returned function to cancel it
+ * before processing, not to stop an already playing sample.
+ */
+export function triggerPulse(nodeHash: number): () => void {
+  if (!Number.isInteger(nodeHash) || nodeHash < 0 || nodeHash > 0x7fffffff) {
+    throw new RangeError('Expected an Elementary node hash');
+  }
+  pulseTicket = (pulseTicket % 0xffffffff) + 1;
+  const ticket = pulseTicket;
+  setProperty(nodeHash, 'rnTriggerPulse', ticket);
+  return () => setProperty(nodeHash, 'rnTriggerPulse', -ticket);
 }
 
 /**
