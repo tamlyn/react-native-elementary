@@ -91,6 +91,32 @@ static void verifyDecode(const std::string& path, uint32_t channels, uint32_t ra
     std::cout << "PASS decode/channel order/pitch/chunks/unload: " << path << '\n';
 }
 
+static void verifyCoprimeRates() {
+    // A full 48,000-row filter would incorrectly exhaust the 128 MiB budget.
+    assert(elementary::playbackFitsBudget(5000000, 2, 191999, 48000));
+    assert(!elementary::playbackFitsBudget(7500000, 2, 191999, 48000));
+    constexpr double tau = 6.283185307179586;
+    for (uint32_t target : {44100u, 48000u}) {
+        for (uint32_t source : {32003u, 48001u, 191999u}) {
+            // Exercise a full phase cycle including the final interpolation interval.
+            std::vector<float> input(source);
+            for (size_t i = 0; i < input.size(); ++i)
+                input[i] = 0.5 * std::sin(tau * 10000 * i / source);
+            auto output = elementary::resampleChannel(input.data(), input.size(), source, target);
+            assert(output.size() == target);
+            for (size_t i = 128; i < output.size() - 128; ++i)
+                assert(std::abs(output[i] - 0.5 * std::sin(tau * 10000 * i / target)) < 0.0001);
+        }
+    }
+    std::vector<float> high(48001);
+    for (size_t i = 0; i < high.size(); ++i)
+        high[i] = 0.5 * std::sin(tau * 23500 * i / 48001);
+    const auto filtered = elementary::resampleChannel(high.data(), high.size(), 48001, 44100);
+    for (size_t i = 128; i < filtered.size() - 128; ++i)
+        assert(std::abs(filtered[i]) < 0.0001);
+    std::cout << "PASS bounded phase table, pitch, gain and alias rejection\n";
+}
+
 static void verifyRanges() {
     elementary::PCMReadbackStore store;
     elementary::AudioLoadResult resource{};
@@ -148,6 +174,7 @@ int main(int argc, char** argv) {
     verifyDecode(fixtures + "/stereo-48k.mp3", 2, 48000, 12000, 15000);
     verifyDecode(fixtures + "/stereo-48k.flac", 2, 48000, 12000, 12000);
     verifyRanges();
+    verifyCoprimeRates();
 
     assert(!elementary::playbackFitsBudget(UINT64_MAX, 2, 48000, 44100));
     assert(!elementary::playbackFitsBudget(8000, 1, 1, 44100));

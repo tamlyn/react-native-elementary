@@ -17,6 +17,13 @@ inline size_t sincHalfWidth(uint32_t from, uint32_t to) {
     return static_cast<size_t>(std::ceil(32.0 / (0.95 * std::min(1.0, double(to) / from))));
 }
 
+// Keep exact phases for common ratios and short clips. For large coprime
+// ratios, store uniformly spaced rows including the endpoint at delay 1.
+constexpr uint64_t kPhaseIntervals = 1024;
+inline uint64_t sincPhaseRows(uint64_t outputFrames, uint64_t up) {
+    return std::min({outputFrames, up, kPhaseIntervals + 1});
+}
+
 // Check before decoding. Account for both source layouts, converted channels,
 // one channel of scratch, and the phase table (including its temporary row).
 inline bool playbackFitsBudget(uint64_t frames, uint32_t channels, uint32_t from, uint32_t to) {
@@ -26,7 +33,7 @@ inline bool playbackFitsBudget(uint64_t frames, uint32_t channels, uint32_t from
     const auto output = convertedFrames(frames, from, to);
     if (output > budget / channels) return false;
     if (from == to) return frames * channels * 2 <= budget;
-    const auto phases = std::min<uint64_t>(output, to / std::gcd(from, to));
+    const auto phases = sincPhaseRows(output, to / std::gcd(from, to));
     const auto filter = (phases + 2) * 2 * sincHalfWidth(from, to);
     return 2 * frames * channels + output * channels + output + filter <= budget;
 }
@@ -64,11 +71,13 @@ inline std::vector<float> resampleChannel(const float* input, std::size_t frames
 
     // One FIR per output phase, each normalised to unity gain at DC.
     const std::size_t outputFrames = static_cast<std::size_t>(convertedFrames(frames, fromRate, toRate));
-    const std::size_t phases = static_cast<std::size_t>(std::min<uint64_t>(up, outputFrames));
+    const auto phases = static_cast<std::size_t>(sincPhaseRows(outputFrames, up));
+    const bool interpolate = phases > kPhaseIntervals;
     std::vector<float> table(phases * taps);
     for (std::size_t index = 0; index < phases; ++index) {
         const uint64_t phase = (static_cast<uint64_t>(index) * down) % up;
-        const double fraction = static_cast<double>(phase) / static_cast<double>(up);
+        const double fraction = interpolate ? static_cast<double>(index) / kPhaseIntervals
+                                            : static_cast<double>(phase) / up;
         std::vector<double> row(taps);
         double sum = 0.0;
         for (std::size_t tap = 0; tap < taps; ++tap) {
@@ -85,14 +94,25 @@ inline std::vector<float> resampleChannel(const float* input, std::size_t frames
 
     std::vector<float> output(outputFrames);
     for (std::size_t frame = 0; frame < outputFrames; ++frame) {
-        const int64_t first = static_cast<int64_t>(static_cast<uint64_t>(frame) * down / up) - half + 1;
-        const float* row = table.data() + (frame % up) * taps;
+        const uint64_t position = frame * down;
+        const int64_t first = static_cast<int64_t>(position / up) - half + 1;
         const std::size_t begin = first < 0 ? static_cast<std::size_t>(-first) : 0;
         const int64_t available = static_cast<int64_t>(frames) - first;
         const std::size_t end = available <= 0 ? 0 : std::min<std::size_t>(taps, static_cast<std::size_t>(available));
         float sum = 0.0f;
-        for (std::size_t tap = begin; tap < end; ++tap)
-            sum += row[tap] * input[first + static_cast<int64_t>(tap)];
+        if (interpolate) {
+            const uint64_t scaled = (position % up) * kPhaseIntervals;
+            const auto* row = table.data() + (scaled / up) * taps;
+            const float blend = static_cast<float>(scaled % up) / up;
+            for (std::size_t tap = begin; tap < end; ++tap) {
+                const float weight = row[tap] + (row[taps + tap] - row[tap]) * blend;
+                sum += weight * input[first + static_cast<int64_t>(tap)];
+            }
+        } else {
+            const auto* row = table.data() + (frame % up) * taps;
+            for (std::size_t tap = begin; tap < end; ++tap)
+                sum += row[tap] * input[first + static_cast<int64_t>(tap)];
+        }
         output[frame] = sum;
     }
     return output;
