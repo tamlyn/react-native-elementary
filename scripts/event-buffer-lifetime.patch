@@ -1,0 +1,10 @@
+--- a/runtime/elem/BlockEventsBufferPool.h
++++ b/runtime/elem/BlockEventsBufferPool.h
+@@ -137,5 +137,6 @@
+
+-    auto& b = m_freeList.top();
++    // Copy the reference_wrapper before pop destroys the stack entry.
++    auto b = m_freeList.top();
+     m_freeList.pop();
+     return b;
+ }

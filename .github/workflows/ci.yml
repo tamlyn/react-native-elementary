@@ -50,6 +50,11 @@ jobs:
           clang++ -std=c++17 -Icpp/vendor/elementary/runtime cpp/tests/QueuedEventsTests.cpp -o /tmp/queued-events-tests
           /tmp/queued-events-tests
 
+      - name: Check cached sample retriggers
+        run: |
+          clang++ -std=c++17 -fsanitize=address,undefined -fno-omit-frame-pointer -Icpp/vendor/elementary/runtime cpp/tests/TriggerPulseTests.cpp -o /tmp/trigger-pulse-tests
+          /tmp/trigger-pulse-tests
+
       - name: Setup
         uses: ./.github/actions/setup
 

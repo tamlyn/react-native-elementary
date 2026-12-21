@@ -233,6 +233,28 @@ describe('react-native-elementary', () => {
     });
   });
 
+  describe('triggerPulse', () => {
+    it('cancels only the requested press without writing scalar values', () => {
+      const { triggerPulse } = require('../index');
+      const cancelFirst = triggerPulse(42);
+      const cancelSecond = triggerPulse(42);
+      cancelFirst();
+      cancelSecond();
+      expect(mockElementary.setProperty.mock.calls).toEqual([
+        [42, 'rnTriggerPulse', 1],
+        [42, 'rnTriggerPulse', 2],
+        [42, 'rnTriggerPulse', -1],
+        [42, 'rnTriggerPulse', -2],
+      ]);
+    });
+
+    it.each([-1, 1.5, NaN, Infinity, 0x80000000])('rejects hash %s', (hash) => {
+      const { triggerPulse } = require('../index');
+      expect(() => triggerPulse(hash)).toThrow(RangeError);
+      expect(mockElementary.setProperty).not.toHaveBeenCalled();
+    });
+  });
+
   describe('setProperty', () => {
     it.each([NaN, Infinity, -Infinity])(
       'rejects %s before calling native setProperty',

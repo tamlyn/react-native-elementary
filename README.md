@@ -100,6 +100,28 @@ returns the configured DSP rate even before startup. The legacy native
 `setProperty()` updates existing nodes only. Calling it before the first graph
 does not create an engine or prevent a later `configureEngine()` call.
 
+## Retriggering one-shot samples
+
+Two `setProperty` writes can land between audio callbacks. If the sample never
+sees the low value, the next tap can be silent. Use a dedicated gate instead:
+
+```ts
+import { triggerPulse } from 'react-native-elementary';
+
+const gate = el.const({ key: 'kick-gate', value: 0 });
+const kick = el.sample({ path: 'kick', mode: 'trigger' }, gate, 1);
+await core.render(kick, kick); // Load the sample and install the graph first.
+const cancel = triggerPulse(gate.hash); // Call on each tap.
+```
+
+The audio thread emits a low sample then a one-sample high. No release timer
+is needed. Multiple requests before processing collapse to the latest one.
+Call `cancel()` when retiring the pad so a pending hit doesn't fire when its
+cached graph returns. Cancellation won't stop a sample that already started.
+Like `setProperty`, this targets an existing node, not a future graph. Keep
+using `value` for sustained notes and continuous controls. Rebuild the native
+app before using this helper.
+
 ## Audio session
 
 For simple playback apps, no setup is required. `react-native-elementary` lazily
