@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1-beta.5
 
 ### Migration
 
@@ -9,7 +9,18 @@
 ### Features
 
 - Add bounded PCM readback for native WAV, MP3 and FLAC imports through `loadAudioResourceForReadback` and `readAudioResourcePCM`. M4A/AAC is not supported.
-- Playback now runs at 44.1 kHz across routes. VFS loads resample to this rate and mix stereo to mono. PCM readback retains the source rate and channels.
+- Playback defaults to 44.1 kHz across routes. Use `configureEngine()` before startup to select 48 kHz, a DSP block size or a preferred iOS buffer size. `getEngineInfo()` reports the configured and effective settings.
+- `loadAudioResource()` resamples to the DSP rate and mixes all channels to mono by default. Pass `{ channel: 0 }` to select the first source channel instead. PCM readback retains the source rate and channels.
+- Choose automatic or manual playback lifecycle and configure Android focus, usage, content type and ducking through `configureAudioSession()`.
+- Add the `mc.sineBank` node on iOS and Android.
+- Use `triggerPulse(gate.hash)` to retrigger one-shot samples on the audio thread without a JavaScript timer. Rebuild the native app before using it.
+
+### Bug Fixes
+
+- Bound resampling filter memory for uncommon source rates so the filter table no longer crowds out larger samples.
+- Preserve the graph across iOS route changes and respect explicit deactivation during interruption recovery.
+- Wait for Android audio focus before starting playback and escape queued event data correctly.
+- Synchronize render updates with event polling, fix event buffer reuse and reject non-finite property values.
 
 ## 0.4.1-beta.4
 
