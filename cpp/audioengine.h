@@ -6,6 +6,7 @@
 #include "AudioResourceLoader.h"
 #include "PCMReadbackStore.h"
 #include "SineBank.h"
+#include "GraphReclamation.h"
 #include "miniaudio.h"
 #include <algorithm>
 #include <array>
@@ -25,6 +26,7 @@ namespace elementary {
         // by design, so the audio callback never takes it: skipping a block on
         // contention is an audible pop. runtime lives as long as the device.
         std::mutex runtimeMutex;
+        GraphReclamation graph;
 
         DeviceProxy(double sampleRate, size_t blockSize)
             : runtime(sampleRate, blockSize), scratchData(2 * blockSize) {
@@ -33,9 +35,9 @@ namespace elementary {
         }
 
         /// Serialises control threads; the audio callback keeps rendering.
-        int applyInstructions(elem::js::Array const& batch) {
+        int applyInstructions(elem::js::Array const& batch, bool fromRenderer = true) {
             std::lock_guard<std::mutex> lock(runtimeMutex);
-            return runtime.applyInstructions(batch);
+            return fromRenderer ? graph.apply(runtime, batch) : runtime.applyInstructions(batch);
         }
 
         void process(float* outputData, size_t numChannels, size_t numFrames) {
@@ -98,6 +100,9 @@ namespace elementary {
             int getSampleRate();
             int getNumChannels();
             bool isDeviceRunning();
+            bool isDeviceStopped() const {
+                return deviceInitialized && ma_device_get_state(&device) == ma_device_state_stopped;
+            }
             void stopDevice();
             void startDevice();
 

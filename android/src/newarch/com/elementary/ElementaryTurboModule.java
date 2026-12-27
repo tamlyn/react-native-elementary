@@ -34,6 +34,11 @@ public class ElementaryTurboModule extends NativeElementarySpec {
     }
 
     @Override
+    public void collectGarbage(double expectedBatches, Promise promise) {
+        module.collectGarbage(expectedBatches, promise);
+    }
+
+    @Override
     public void activateAudioSession(Promise promise) {
         module.activateAudioSession(promise);
     }

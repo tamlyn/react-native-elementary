@@ -173,6 +173,32 @@ pause on duckable loss; `'system'` lets Android duck automatically where support
 Explicit focus loss callbacks still stop playback. Automatic mode follows Android
 host pause/resume and only resumes iOS interruptions when iOS recommends it.
 
+## Reclaiming retired graphs
+
+If you replace many graphs on one long-lived `core` (`useRenderer()` or
+`new NativeRenderer()`), you can reclaim unused nodes between sessions:
+
+```tsx
+await deactivateAudioSession();
+const removed = await core.collectGarbage();
+// Activate again when you are ready to play.
+```
+
+This is optional. It returns the number of nodes retired, which may be zero.
+It does not unload audio files, clear the active graph or force a JS GC.
+Use it at a quiet boundary, not on every note: collection walks the graph
+on a native control thread (the main queue on iOS). Await it before restarting
+playback or sending direct `setProperty`/trigger updates. Renderer diffs and
+ref updates wait for the returned IDs to be pruned; a retired ref needs to be
+rendered again before it can be updated.
+
+Only the sole renderer that has submitted graphs can collect. Once multiple
+renderers have submitted, collection is disabled for that module lifetime.
+A running device or unmatched native batch count rejects with
+`E_GC_UNAVAILABLE` without pruning. If collection fails with an unknown
+outcome, reload the JS and native runtime together before rendering again;
+the library blocks further diffs rather than reuse potentially stale IDs.
+
 ## Reading audio files
 
 The native decoder supports **WAV, MP3 and FLAC** on iOS and Android. Use

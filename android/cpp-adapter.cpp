@@ -5,12 +5,18 @@
 
 
 static std::unique_ptr<elementary::AudioEngine> audioEngine;
+// A module reload can replace the process-wide device. Pin the generation
+// and exclude starts/stops throughout collection, never in the callback.
+static std::mutex deviceMutex;
+static jlong engineGeneration = 0;
 
 // Initialize the AudioEngine instance
 extern "C"
-JNIEXPORT void JNICALL
+JNIEXPORT jlong JNICALL
 Java_com_elementary_ElementaryModule_nativeStartAudioEngine(JNIEnv *env, jclass type, jint rate, jint blockSize) {
+    std::lock_guard<std::mutex> lock(deviceMutex);
     audioEngine = std::make_unique<elementary::AudioEngine>(rate, blockSize);
+    return ++engineGeneration;
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -25,7 +31,7 @@ Java_com_elementary_ElementaryModule_nativeOutputFrames(JNIEnv *, jclass) {
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_elementary_ElementaryModule_nativeApplyInstructions(JNIEnv *env, jclass type, jstring instructions) {
+Java_com_elementary_ElementaryModule_nativeApplyInstructions(JNIEnv *env, jclass type, jstring instructions, jboolean fromRenderer) {
     if (audioEngine) {
         const char *instrCStr = env->GetStringUTFChars(instructions, nullptr);
 
@@ -41,11 +47,35 @@ Java_com_elementary_ElementaryModule_nativeApplyInstructions(JNIEnv *env, jclass
         try {
             auto jsonInstructions = elem::js::parseJSON(instrStr);
             if (jsonInstructions.isArray()) {
-                audioEngine->getProxy().applyInstructions(jsonInstructions.getArray());
+                audioEngine->getProxy().applyInstructions(jsonInstructions.getArray(), fromRenderer);
             }
         } catch (const std::exception&) {
             // Ignore malformed instruction payloads instead of aborting via uncaught JNI exception.
         }
+    }
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_elementary_ElementaryModule_nativeCollectGarbage(JNIEnv* env, jobject, jlong generation, jdouble batches) {
+    try {
+        std::optional<std::set<elem::NodeId>> ids;
+        {
+            std::lock_guard<std::mutex> deviceLock(deviceMutex);
+            if (!audioEngine || generation != engineGeneration || !audioEngine->isDeviceStopped())
+                return nullptr;
+            auto& proxy = audioEngine->getProxy();
+            std::lock_guard<std::mutex> lock(proxy.runtimeMutex);
+            ids = proxy.graph.collect(proxy.runtime, batches);
+        }
+        if (!ids) return nullptr;
+        std::vector<jint> result(ids->begin(), ids->end());
+        auto array = env->NewIntArray(static_cast<jsize>(result.size()));
+        if (array && !result.empty())
+            env->SetIntArrayRegion(array, 0, static_cast<jsize>(result.size()), result.data());
+        return array;
+    } catch (const std::exception& error) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), error.what());
+        return nullptr;
     }
 }
 
@@ -70,6 +100,7 @@ Java_com_elementary_ElementaryModule_nativeIsDeviceRunning(JNIEnv *env, jclass t
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_elementary_ElementaryModule_nativeStopDevice(JNIEnv *env, jclass type) {
+    std::lock_guard<std::mutex> lock(deviceMutex);
     if (audioEngine) {
         audioEngine->stopDevice();
     }
@@ -78,6 +109,7 @@ Java_com_elementary_ElementaryModule_nativeStopDevice(JNIEnv *env, jclass type) 
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_elementary_ElementaryModule_nativeStartDevice(JNIEnv *env, jclass type) {
+    std::lock_guard<std::mutex> lock(deviceMutex);
     if (audioEngine) {
         audioEngine->startDevice();
     }
