@@ -101,6 +101,17 @@ it('allows retry after a refusal before native mutation', async () => {
   expect(mockCollect).toHaveBeenLastCalledWith(2);
 });
 
+it('blocks later diffs if Android cannot allocate the post-GC reply', async () => {
+  await core.render(0);
+  const failure = Object.assign(new Error('Missing graph collection reply'), {
+    code: 'E_GC_FAILED',
+  });
+  mockCollect.mockRejectedValueOnce(failure);
+  await expect(core.collectGarbage()).rejects.toBe(failure);
+  await expect(core.render(1)).rejects.toBe(failure);
+  expect(mockApply).toHaveBeenCalledTimes(1);
+});
+
 it('fails closed on an unknown native outcome instead of diffing a stale graph', async () => {
   await core.render(0);
   mockCollect.mockRejectedValueOnce(new Error('lost reply'));

@@ -57,17 +57,23 @@ Java_com_elementary_ElementaryModule_nativeApplyInstructions(JNIEnv *env, jclass
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_elementary_ElementaryModule_nativeCollectGarbage(JNIEnv* env, jobject, jlong generation, jdouble batches) {
+    // Only this explicit pre-mutation signal permits JS to reuse its cache.
+    // A null reply alone may indicate allocation failure after runtime.gc().
+    auto refuse = [env]() -> jintArray {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), "Graph unavailable");
+        return nullptr;
+    };
     try {
         std::optional<std::set<elem::NodeId>> ids;
         {
             std::lock_guard<std::mutex> deviceLock(deviceMutex);
             if (!audioEngine || generation != engineGeneration || !audioEngine->isDeviceStopped())
-                return nullptr;
+                return refuse();
             auto& proxy = audioEngine->getProxy();
             std::lock_guard<std::mutex> lock(proxy.runtimeMutex);
             ids = proxy.graph.collect(proxy.runtime, batches);
         }
-        if (!ids) return nullptr;
+        if (!ids) return refuse();
         std::vector<jint> result(ids->begin(), ids->end());
         auto array = env->NewIntArray(static_cast<jsize>(result.size()));
         if (array && !result.empty())

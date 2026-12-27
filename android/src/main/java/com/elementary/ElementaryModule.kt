@@ -156,17 +156,24 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun collectGarbage(expectedBatches: Double, promise: Promise) {
+    if (!engineReady || sessionEnabled) {
+      promise.reject("E_GC_UNAVAILABLE", "Deactivate the audio session first")
+      return
+    }
     try {
-      val ids = if (engineReady && !sessionEnabled) {
+      val ids = try {
         nativeCollectGarbage(engineGeneration, expectedBatches)
-      } else null
-      if (ids == null) {
-        promise.reject("E_GC_UNAVAILABLE", "Expected a stopped device and matching renderer batches")
+      } catch (refusal: IllegalArgumentException) {
+        promise.reject("E_GC_UNAVAILABLE", refusal)
         return
       }
+      // Native may already have retired nodes. A missing reply is never retryable.
+      checkNotNull(ids) { "Missing graph collection reply" }
       val result = Arguments.createArray()
       for (id in ids) result.pushInt(id)
       promise.resolve(result)
+    } catch (error: OutOfMemoryError) {
+      promise.reject("E_GC_FAILED", error)
     } catch (error: Exception) {
       promise.reject("E_GC_FAILED", error)
     }
