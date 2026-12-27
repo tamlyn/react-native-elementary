@@ -8,7 +8,7 @@ namespace elementary {
 // One per runtime, accessed under its control mutex. A void bridge submission
 // is not an acknowledgement: never prune after a dropped or rejected batch.
 // Standalone property writes do not advance the renderer's diff cache.
-class GraphReclamation {
+class GraphGcGuard {
     std::uint64_t applied = 0;
     bool valid = true;
 public:

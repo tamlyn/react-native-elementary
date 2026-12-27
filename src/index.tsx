@@ -338,17 +338,17 @@ export class NativeRenderer extends Renderer {
     return [node, (props) => afterCollection(() => update(props))];
   }
 
-  /** After deactivation, reclaim unused graph nodes and return their IDs. */
+  /** After deactivation, free unused audio nodes and return their IDs. */
   async gc(): Promise<number[]> {
     const current = graph;
     if (current.kind === 'failed') throw current.error;
     if (current.kind === 'collecting' && current.owner === this.owner)
       return current.pending;
     if (current.kind !== 'owned' || current.owner !== this.owner) {
-      throw new Error('Graph collection requires the sole submitting renderer');
+      throw new Error('gc() requires sole ownership of the audio graph');
     }
     if (typeof ElementaryModule.collectGarbage !== 'function') {
-      throw new Error('Rebuild the native module to enable graph collection');
+      throw new Error('Rebuild the native module to enable gc()');
     }
     const pending = ElementaryModule.collectGarbage(current.batches)
       .then((ids: number[]) => {
@@ -359,7 +359,7 @@ export class NativeRenderer extends Renderer {
               Number.isInteger(id) && id >= -2147483648 && id <= 2147483647
           )
         ) {
-          throw new Error('Invalid native graph collection reply');
+          throw new Error('Invalid native response to gc()');
         }
         this.prune(ids);
         graph = current;

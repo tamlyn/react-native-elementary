@@ -173,10 +173,10 @@ pause on duckable loss; `'system'` lets Android duck automatically where support
 Explicit focus loss callbacks still stop playback. Automatic mode follows Android
 host pause/resume and only resumes iOS interruptions when iOS recommends it.
 
-## Reclaiming retired graphs
+## Garbage collection for unused audio nodes
 
-If you replace many graphs on one long-lived `core` (`useRenderer()` or
-`new NativeRenderer()`), you can reclaim unused nodes between sessions:
+If you render many different graphs with the same `NativeRenderer`, call
+`core.gc()` between sessions to free unused nodes:
 
 ```tsx
 await deactivateAudioSession();

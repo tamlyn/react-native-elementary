@@ -18,7 +18,7 @@ static void testStoppedCollection(elementary::DeviceProxy& proxy) {
     };
     auto collect = [&](double count) {
         std::lock_guard<std::mutex> lock(proxy.runtimeMutex);
-        return proxy.graph.collect(proxy.runtime, count);
+        return proxy.gcGuard.collect(proxy.runtime, count);
     };
     assert(!collect(0));
     std::set<elem::NodeId> retired;

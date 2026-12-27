@@ -1,5 +1,5 @@
 #import "Elementary.h"
-#include "../cpp/GraphReclamation.h"
+#include "../cpp/GraphGcGuard.h"
 #import <TargetConditionals.h>
 
 #include <cmath>
@@ -24,7 +24,7 @@ static const unsigned char kSimulatorRoutePrimerWav[17684] = {
 
 @implementation Elementary {
   PlaybackRecovery _recovery;
-  elementary::GraphReclamation _graphReclamation;
+  elementary::GraphGcGuard _gcGuard;
 }
 
 // Main-thread dispatch policy:
@@ -319,7 +319,7 @@ RCT_EXPORT_MODULE();
 - (void)replaceRuntimeLocked:(std::shared_ptr<elem::Runtime<float>>)runtime
                     channels:(NSUInteger)channels
                    blockSize:(int)blockSize {
-  _graphReclamation = {};
+  _gcGuard = {};
   _renderRuntime.retire();
   _fixedBlockRenderer.configure(channels, blockSize);
   self.runtime = runtime;
@@ -739,7 +739,7 @@ RCT_EXPORT_METHOD(applyInstructions:(NSString *)message)
       auto parsed = elem::js::parseJSON([message UTF8String]);
       if (parsed.isArray()) {
         std::lock_guard<std::mutex> lock(self->_runtimeMutex);
-        if (self.runtime != nullptr) self->_graphReclamation.apply(*self.runtime, parsed.getArray());
+        if (self.runtime != nullptr) self->_gcGuard.apply(*self.runtime, parsed.getArray());
       }
     } catch (const std::exception& error) {
       NSLog(@"[Elementary] Invalid instructions: %s", error.what());
@@ -774,7 +774,7 @@ RCT_EXPORT_METHOD(collectGarbage:(double)expectedBatches
         if (auto runtime = self.runtime) {
           self->_renderRuntime.retire();
           try {
-            ids = self->_graphReclamation.collect(*runtime, expectedBatches);
+            ids = self->_gcGuard.collect(*runtime, expectedBatches);
           } catch (...) {
             self->_renderRuntime.publish(runtime.get());
             throw;

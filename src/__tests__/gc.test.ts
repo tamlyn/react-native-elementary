@@ -103,7 +103,7 @@ it('allows retry after a refusal before native mutation', async () => {
 
 it('blocks later diffs if Android cannot allocate the post-GC reply', async () => {
   await core.render(0);
-  const failure = Object.assign(new Error('Missing graph collection reply'), {
+  const failure = Object.assign(new Error('Missing native response to gc()'), {
     code: 'E_GC_FAILED',
   });
   mockCollect.mockRejectedValueOnce(failure);

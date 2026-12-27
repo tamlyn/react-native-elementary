@@ -168,7 +168,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
         return
       }
       // Native may already have retired nodes. A missing reply is never retryable.
-      checkNotNull(ids) { "Missing graph collection reply" }
+      checkNotNull(ids) { "Missing native response to gc()" }
       val result = Arguments.createArray()
       for (id in ids) result.pushInt(id)
       promise.resolve(result)

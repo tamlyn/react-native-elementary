@@ -71,7 +71,7 @@ Java_com_elementary_ElementaryModule_nativeCollectGarbage(JNIEnv* env, jobject, 
                 return refuse();
             auto& proxy = audioEngine->getProxy();
             std::lock_guard<std::mutex> lock(proxy.runtimeMutex);
-            ids = proxy.graph.collect(proxy.runtime, batches);
+            ids = proxy.gcGuard.collect(proxy.runtime, batches);
         }
         if (!ids) return refuse();
         std::vector<jint> result(ids->begin(), ids->end());
