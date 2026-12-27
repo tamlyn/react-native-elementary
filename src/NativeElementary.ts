@@ -29,6 +29,7 @@ export interface Spec extends TurboModule {
   getEngineInfo(): Promise<EngineInfo>;
   getSampleRate(): Promise<number>;
   applyInstructions(message: string): void;
+  collectGarbage(expectedBatches: number): Promise<number[]>;
 
   // Real-time property updates (no graph re-render, audio-thread safe)
   // nodeHash is the elem node hash (int32), key is the property name, value is the new value

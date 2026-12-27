@@ -1,4 +1,5 @@
 #import "Elementary.h"
+#include "../cpp/GraphGcGuard.h"
 #import <TargetConditionals.h>
 
 #include <cmath>
@@ -23,6 +24,7 @@ static const unsigned char kSimulatorRoutePrimerWav[17684] = {
 
 @implementation Elementary {
   PlaybackRecovery _recovery;
+  elementary::GraphGcGuard _gcGuard;
 }
 
 // Main-thread dispatch policy:
@@ -317,6 +319,7 @@ RCT_EXPORT_MODULE();
 - (void)replaceRuntimeLocked:(std::shared_ptr<elem::Runtime<float>>)runtime
                     channels:(NSUInteger)channels
                    blockSize:(int)blockSize {
+  _gcGuard = {};
   _renderRuntime.retire();
   _fixedBlockRenderer.configure(channels, blockSize);
   self.runtime = runtime;
@@ -736,7 +739,7 @@ RCT_EXPORT_METHOD(applyInstructions:(NSString *)message)
       auto parsed = elem::js::parseJSON([message UTF8String]);
       if (parsed.isArray()) {
         std::lock_guard<std::mutex> lock(self->_runtimeMutex);
-        if (self.runtime != nullptr) self.runtime->applyInstructions(parsed.getArray());
+        if (self.runtime != nullptr) self->_gcGuard.apply(*self.runtime, parsed.getArray());
       }
     } catch (const std::exception& error) {
       NSLog(@"[Elementary] Invalid instructions: %s", error.what());
@@ -748,6 +751,48 @@ RCT_EXPORT_METHOD(applyInstructions:(NSString *)message)
   }
   dispatch_async(dispatch_get_main_queue(), ^{
     if ([self initializeAudioEngineIfNeeded]) apply();
+  });
+}
+
+#ifdef RCT_NEW_ARCH_ENABLED
+- (void)collectGarbage:(double)expectedBatches
+               resolve:(RCTPromiseResolveBlock)resolve
+                reject:(RCTPromiseRejectBlock)reject
+#else
+RCT_EXPORT_METHOD(collectGarbage:(double)expectedBatches
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+#endif
+{
+  // Device starts and route recovery run on main. Retire the slot to drain
+  // any last callback without resetting the fixed-block renderer's carry.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    std::optional<std::set<elem::NodeId>> ids;
+    if (self.sessionExplicitlyInactive && !self.audioEngine.isRunning && !self->_recovery.busy()) {
+      try {
+        std::lock_guard<std::mutex> lock(self->_runtimeMutex);
+        if (auto runtime = self.runtime) {
+          self->_renderRuntime.retire();
+          try {
+            ids = self->_gcGuard.collect(*runtime, expectedBatches);
+          } catch (...) {
+            self->_renderRuntime.publish(runtime.get());
+            throw;
+          }
+          self->_renderRuntime.publish(runtime.get());
+        }
+      } catch (const std::exception& error) {
+        reject(@"E_GC_FAILED", [NSString stringWithUTF8String:error.what()], nil);
+        return;
+      }
+    }
+    if (!ids) {
+      reject(@"E_GC_UNAVAILABLE", @"Expected a stopped engine and matching renderer batches", nil);
+      return;
+    }
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:ids->size()];
+    for (auto id : *ids) [result addObject:@(id)];
+    resolve(result);
   });
 }
 

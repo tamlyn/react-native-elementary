@@ -12,6 +12,42 @@ static std::set<std::string> playbackKeys(elementary::AudioEngine& engine) {
     return keys;
 }
 
+static void testStoppedCollection(elementary::DeviceProxy& proxy) {
+    auto apply = [&](const std::string& message, bool renderer = true) {
+        return proxy.applyInstructions(elem::js::parseJSON(message).getArray(), renderer);
+    };
+    auto collect = [&](double count) {
+        std::lock_guard<std::mutex> lock(proxy.runtimeMutex);
+        return proxy.gcGuard.collect(proxy.runtime, count);
+    };
+    assert(!collect(0));
+    std::set<elem::NodeId> retired;
+    for (int i = 1; i <= 12; ++i) {
+        const auto node = std::to_string(-i);
+        const auto root = std::to_string(i);
+        const auto batch = "[[0," + root + ",\"root\"],[3," + root + ",\"channel\",0],"
+            "[0," + node + ",\"const\"],[3," + node + ",\"value\",0.25],"
+            "[2," + root + "," + node + ",0],[4,[" + root + "]],[5]]";
+        assert(apply(batch) == elem::ReturnCode::Ok());
+        assert(apply("[[3," + node + ",\"value\",0.5]]", false) == elem::ReturnCode::Ok());
+        float samples[2048]{};
+        for (int block = 0; block < 12; ++block) proxy.process(samples, 2, 1024);
+        assert(samples[2046] > 0.49f);
+        assert(!collect(i + 1)); // JS ahead of native
+        assert(!collect(i - 1)); // stale request
+        auto ids = collect(i);
+        assert(ids && !ids->count(i) && !ids->count(-i));
+        retired.insert(ids->begin(), ids->end());
+        proxy.process(samples, 2, 1024);
+        assert(samples[2046] > 0.49f);
+    }
+    assert(retired.count(1) && retired.count(-1));
+    // A retired ID must be recreatable; a partial batch must disable GC.
+    assert(apply("[[0,-1,\"const\"],[5]]") == elem::ReturnCode::Ok());
+    assert(apply("[[0,-1,\"const\"]]") != elem::ReturnCode::Ok());
+    assert(!collect(14));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     // Compiled with miniaudio's null backend only: no physical audio device.
@@ -19,8 +55,12 @@ int main(int argc, char** argv) {
     assert(!engine.isDeviceRunning());
     engine.startDevice();
     assert(engine.isDeviceRunning());
+    assert(!engine.isDeviceStopped());
     engine.stopDevice();
+    assert(engine.isDeviceStopped());
     assert(!engine.isDeviceRunning());
+    elementary::DeviceProxy stopped(44100, 1024);
+    testStoppedCollection(stopped);
     const std::string fixture = argv[1];
     assert(engine.getSampleRate() == 44100);
     assert(engine.getProxy().fixedBlockRenderer.blockSize() == 1024);

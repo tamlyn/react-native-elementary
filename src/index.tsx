@@ -286,6 +286,23 @@ export function triggerPulse(nodeHash: number): () => void {
   return () => setProperty(nodeHash, 'rnTriggerPulse', -ticket);
 }
 
+// The native module has one graph, but each Renderer has its own diff cache.
+// Only count actual submissions (React can construct and discard renderers).
+// A second submitter permanently rules out collection for this JS module.
+let graph:
+  | { kind: 'empty' | 'shared' }
+  | { kind: 'owned'; owner: symbol; batches: number }
+  | { kind: 'collecting'; owner: symbol; pending: Promise<number[]> }
+  | { kind: 'failed'; error: unknown } = { kind: 'empty' };
+
+function afterCollection<T>(work: () => Promise<T>): Promise<T> {
+  if (graph.kind === 'failed') return Promise.reject(graph.error);
+  if (graph.kind !== 'collecting') return work();
+  // Recheck the gate on wakeup, including after a pre-mutation refusal.
+  const resume = (): Promise<T> => afterCollection(work);
+  return graph.pending.then(resume, resume);
+}
+
 /**
  * Native renderer for Elementary Audio.
  *
@@ -294,14 +311,74 @@ export function triggerPulse(nodeHash: number): () => void {
  * audio engine.
  */
 export class NativeRenderer extends Renderer {
+  private readonly owner = Symbol();
+
   constructor() {
     super((instructions: unknown) => {
       ElementaryModule.applyInstructions(JSON.stringify(instructions));
+      if (graph.kind === 'empty') {
+        graph = { kind: 'owned', owner: this.owner, batches: 1 };
+      } else if (graph.kind === 'owned') {
+        if (graph.owner === this.owner) graph.batches++;
+        else graph = { kind: 'shared' };
+      }
     });
+  }
+
+  // Both render() and ref setters mutate the delegate *before* sending a
+  // batch. Waiting in the constructor callback would already be too late.
+  renderWithOptions(...args: Parameters<Renderer['renderWithOptions']>) {
+    return afterCollection(() => super.renderWithOptions(...args));
+  }
+
+  createRef(
+    ...args: Parameters<Renderer['createRef']>
+  ): ReturnType<Renderer['createRef']> {
+    const [node, update] = super.createRef(...args);
+    return [node, (props) => afterCollection(() => update(props))];
+  }
+
+  /** After deactivation, free unused audio nodes and return their IDs. */
+  async gc(): Promise<number[]> {
+    const current = graph;
+    if (current.kind === 'failed') throw current.error;
+    if (current.kind === 'collecting' && current.owner === this.owner)
+      return current.pending;
+    if (current.kind !== 'owned' || current.owner !== this.owner) {
+      throw new Error('gc() requires sole ownership of the audio graph');
+    }
+    if (typeof ElementaryModule.collectGarbage !== 'function') {
+      throw new Error('Rebuild the native module to enable gc()');
+    }
+    const pending = ElementaryModule.collectGarbage(current.batches)
+      .then((ids: number[]) => {
+        if (
+          !Array.isArray(ids) ||
+          !ids.every(
+            (id) =>
+              Number.isInteger(id) && id >= -2147483648 && id <= 2147483647
+          )
+        ) {
+          throw new Error('Invalid native response to gc()');
+        }
+        this.prune(ids);
+        graph = current;
+        return ids;
+      })
+      .catch((error: unknown) => {
+        // Only a refusal before native mutation can safely reopen the cache.
+        graph =
+          (error as { code?: string } | null)?.code === 'E_GC_UNAVAILABLE'
+            ? current
+            : { kind: 'failed', error };
+        throw error;
+      });
+    graph = { kind: 'collecting', owner: this.owner, pending };
+    return pending;
   }
 }
 
-export function useRenderer(): { core: Renderer } {
+export function useRenderer(): { core: NativeRenderer } {
   const ref = useRef<NativeRenderer | null>(null);
 
   if (!ref.current) {

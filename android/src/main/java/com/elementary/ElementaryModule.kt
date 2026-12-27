@@ -36,7 +36,7 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   private val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private var audioFocusRequest: AudioFocusRequest? = null
   private var hasAudioFocus = false
-  private var sessionEnabled = true
+  @Volatile private var sessionEnabled = true
   private var playbackRequested = false
   private var manualLifecycle = false
   private var focusGain = AudioManager.AUDIOFOCUS_GAIN
@@ -95,13 +95,14 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   }
 
   @Volatile private var engineReady = false
+  private var engineGeneration = 0L
   private var engineRate = 44100
   private var dspFrames = 1024
 
   @Synchronized
   private fun ensureEngine() {
     if (engineReady) return
-    nativeStartAudioEngine(engineRate, dspFrames)
+    engineGeneration = nativeStartAudioEngine(engineRate, dspFrames)
     engineReady = true
   }
 
@@ -144,12 +145,37 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun applyInstructions(message: String) {
     ensureEngine()
-    nativeApplyInstructions(message)
+    nativeApplyInstructions(message, fromRenderer = true)
     reactApplicationContext.runOnUiQueueThread {
       if (!playbackRequested && sessionEnabled && !manualLifecycle) {
         playbackRequested = true
         resumePlayback()
       }
+    }
+  }
+
+  @ReactMethod
+  fun collectGarbage(expectedBatches: Double, promise: Promise) {
+    if (!engineReady || sessionEnabled) {
+      promise.reject("E_GC_UNAVAILABLE", "Deactivate the audio session first")
+      return
+    }
+    try {
+      val ids = try {
+        nativeCollectGarbage(engineGeneration, expectedBatches)
+      } catch (refusal: IllegalArgumentException) {
+        promise.reject("E_GC_UNAVAILABLE", refusal)
+        return
+      }
+      // Native may already have retired nodes. A missing reply is never retryable.
+      checkNotNull(ids) { "Missing native response to gc()" }
+      val result = Arguments.createArray()
+      for (id in ids) result.pushInt(id)
+      promise.resolve(result)
+    } catch (error: OutOfMemoryError) {
+      promise.reject("E_GC_FAILED", error)
+    } catch (error: Exception) {
+      promise.reject("E_GC_FAILED", error)
     }
   }
 
@@ -563,11 +589,12 @@ class ElementaryModule(reactContext: ReactApplicationContext) :
   external fun nativeGetSampleRate(): Int
   external fun nativeGetNumChannels(): Int
   external fun nativeIsDeviceRunning(): Boolean
-  external fun nativeApplyInstructions(message: String)
+  external fun nativeApplyInstructions(message: String, fromRenderer: Boolean = false)
+  private external fun nativeCollectGarbage(generation: Long, expectedBatches: Double): IntArray?
   private fun stopPlaybackDevice() {
     if (engineReady) nativeStopDevice()
   }
-  external fun nativeStartAudioEngine(sampleRate: Int, blockSize: Int)
+  external fun nativeStartAudioEngine(sampleRate: Int, blockSize: Int): Long
   external fun nativeOutputRate(): Int
   external fun nativeOutputFrames(): Int
   external fun nativeStopDevice()
