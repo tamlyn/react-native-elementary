@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1-beta.6
+
+### Features
+
+- Add `NativeRenderer.gc()` on iOS and Android. After `await deactivateAudioSession()`, call `await core.gc()` to free unused audio nodes and get their IDs. The renderer updates its cache before the next render. GC requires a single renderer and does not unload samples. Rebuild the native app before using this API.
+
 ## 0.4.1-beta.5
 
 ### Migration
