@@ -292,7 +292,7 @@ export function triggerPulse(nodeHash: number): () => void {
 let graph:
   | { kind: 'empty' | 'shared' }
   | { kind: 'owned'; owner: symbol; batches: number }
-  | { kind: 'collecting'; owner: symbol; pending: Promise<number> }
+  | { kind: 'collecting'; owner: symbol; pending: Promise<number[]> }
   | { kind: 'failed'; error: unknown } = { kind: 'empty' };
 
 function afterCollection<T>(work: () => Promise<T>): Promise<T> {
@@ -338,8 +338,8 @@ export class NativeRenderer extends Renderer {
     return [node, (props) => afterCollection(() => update(props))];
   }
 
-  /** After deactivation, reclaim retired nodes and return the number pruned. */
-  async collectGarbage(): Promise<number> {
+  /** After deactivation, reclaim unused graph nodes and return their IDs. */
+  async gc(): Promise<number[]> {
     const current = graph;
     if (current.kind === 'failed') throw current.error;
     if (current.kind === 'collecting' && current.owner === this.owner)
@@ -363,7 +363,7 @@ export class NativeRenderer extends Renderer {
         }
         this.prune(ids);
         graph = current;
-        return ids.length;
+        return ids;
       })
       .catch((error: unknown) => {
         // Only a refusal before native mutation can safely reopen the cache.

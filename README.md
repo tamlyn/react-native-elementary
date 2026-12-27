@@ -180,11 +180,13 @@ If you replace many graphs on one long-lived `core` (`useRenderer()` or
 
 ```tsx
 await deactivateAudioSession();
-const removed = await core.collectGarbage();
+const removedIds = await core.gc();
 // Activate again when you are ready to play.
 ```
 
-This is optional. It returns the number of nodes retired, which may be zero.
+Like [Elementary’s web renderer](https://www.elementary.audio/docs/packages/web-renderer#gc),
+`core.gc()` returns a `Promise<number[]>` with the removed node IDs, or an
+empty array if nothing was reclaimed. The call is optional.
 It does not unload audio files, clear the active graph or force a JS GC.
 Use it at a quiet boundary, not on every note: collection walks the graph
 on a native control thread (the main queue on iOS). Await it before restarting

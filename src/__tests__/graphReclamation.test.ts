@@ -21,8 +21,8 @@ it('prunes before a queued revisit computes its diff, including renderWithOption
   await core.render(0);
   let finish!: (ids: number[]) => void;
   mockCollect.mockReturnValue(new Promise((resolve) => (finish = resolve)));
-  const gc = core.collectGarbage();
-  const duplicate = core.collectGarbage();
+  const gc: Promise<number[]> = core.gc();
+  const duplicate = core.gc();
   const revisit = core.renderWithOptions(
     { rootFadeInMs: 0, rootFadeOutMs: 0 },
     a
@@ -30,9 +30,9 @@ it('prunes before a queued revisit computes its diff, including renderWithOption
   expect(mockApply).toHaveBeenCalledTimes(2);
   expect(mockCollect).toHaveBeenCalledTimes(1);
   expect(mockCollect).toHaveBeenCalledWith(2);
-  finish([a.hash]);
-  await expect(gc).resolves.toBe(1);
-  await expect(duplicate).resolves.toBe(1);
+  finish([-1, a.hash]);
+  await expect(gc).resolves.toEqual([-1, a.hash]);
+  await expect(duplicate).resolves.toEqual([-1, a.hash]);
   await revisit;
   expect(JSON.parse(mockApply.mock.calls[2][0])).toContainEqual([
     0,
@@ -46,7 +46,7 @@ it('waits before modifying a ref that was just pruned', async () => {
   await core.render(node);
   await core.render(0);
   mockCollect.mockResolvedValue([node.hash]);
-  const gc = core.collectGarbage();
+  const gc = core.gc();
   const update = set({ value: 2 });
   await gc;
   await expect(update).rejects.toThrow(/mounted/);
@@ -55,11 +55,11 @@ it('waits before modifying a ref that was just pruned', async () => {
 
 it('rejects non-owners and competing renderers without changing ordinary renders', async () => {
   const second = new (require('../index').NativeRenderer)();
-  await expect(core.collectGarbage()).rejects.toThrow(/sole/);
+  await expect(core.gc()).rejects.toThrow(/sole/);
   await core.render(0);
-  await expect(second.collectGarbage()).rejects.toThrow(/sole/);
+  await expect(second.gc()).rejects.toThrow(/sole/);
   await second.render(1);
-  await expect(core.collectGarbage()).rejects.toThrow(/sole/);
+  await expect(core.gc()).rejects.toThrow(/sole/);
   expect(mockCollect).not.toHaveBeenCalled();
   expect(mockApply).toHaveBeenCalledTimes(2);
 });
@@ -68,21 +68,21 @@ it('defers competing submissions until the owner has finished pruning', async ()
   await core.render(1);
   const other = new (require('../index').NativeRenderer)();
   mockCollect.mockResolvedValueOnce([]);
-  const gc = core.collectGarbage();
+  const gc = core.gc();
   const competing = other.render(2);
   expect(mockApply).toHaveBeenCalledTimes(1);
-  await expect(other.collectGarbage()).rejects.toThrow(/sole/);
+  await expect(other.gc()).rejects.toThrow(/sole/);
   await gc;
   await competing;
   expect(mockApply).toHaveBeenCalledTimes(2);
-  await expect(core.collectGarbage()).rejects.toThrow(/sole/);
+  await expect(core.gc()).rejects.toThrow(/sole/);
 });
 
 it('rejects a malformed reply without partially pruning', async () => {
   await core.render(1);
   const prune = jest.spyOn(core, 'prune');
   mockCollect.mockResolvedValueOnce([-1, 2147483648]);
-  await expect(core.collectGarbage()).rejects.toThrow(/Invalid native/);
+  await expect(core.gc()).rejects.toThrow(/Invalid native/);
   expect(prune).not.toHaveBeenCalled();
   await expect(core.render(1)).rejects.toThrow(/Invalid native/);
 });
@@ -92,12 +92,12 @@ it('allows retry after a refusal before native mutation', async () => {
   mockCollect.mockRejectedValueOnce(
     Object.assign(new Error('running'), { code: 'E_GC_UNAVAILABLE' })
   );
-  const gc = core.collectGarbage();
+  const gc = core.gc();
   const render = core.render(1);
   await expect(gc).rejects.toThrow('running');
   await render;
   mockCollect.mockResolvedValueOnce([]);
-  await expect(core.collectGarbage()).resolves.toBe(0);
+  await expect(core.gc()).resolves.toEqual([]);
   expect(mockCollect).toHaveBeenLastCalledWith(2);
 });
 
@@ -107,7 +107,7 @@ it('blocks later diffs if Android cannot allocate the post-GC reply', async () =
     code: 'E_GC_FAILED',
   });
   mockCollect.mockRejectedValueOnce(failure);
-  await expect(core.collectGarbage()).rejects.toBe(failure);
+  await expect(core.gc()).rejects.toBe(failure);
   await expect(core.render(1)).rejects.toBe(failure);
   expect(mockApply).toHaveBeenCalledTimes(1);
 });
@@ -115,7 +115,7 @@ it('blocks later diffs if Android cannot allocate the post-GC reply', async () =
 it('fails closed on an unknown native outcome instead of diffing a stale graph', async () => {
   await core.render(0);
   mockCollect.mockRejectedValueOnce(new Error('lost reply'));
-  const gc = core.collectGarbage();
+  const gc = core.gc();
   const queued = core.render(1);
   await expect(gc).rejects.toThrow('lost reply');
   await expect(queued).rejects.toThrow('lost reply');
